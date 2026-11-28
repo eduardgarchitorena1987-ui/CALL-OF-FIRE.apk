@@ -86,13 +86,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.GameEngine
 import com.example.engine.GyroController
-import com.example.map.SanitariumMap
+import com.example.map.TacticalMaps
 import com.example.model.CameraPerspective
 import com.example.model.CombatantSnapshot
+import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
 import com.example.model.HudState
+import com.example.model.OperatorSkin
 import com.example.model.Stance
 import com.example.model.Team
 import com.example.model.WeaponSkin
@@ -126,11 +128,17 @@ fun GameScreenWrapper(
     frameMs: Float,
     isPaused: Boolean
 ) {
-    BackHandler { viewModel.togglePause() }
-
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showFullScoreboard by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (showFullScoreboard) {
+            showFullScoreboard = false
+        } else {
+            viewModel.togglePause()
+        }
+    }
 
     val glRenderer = remember(viewModel) {
         SanitariumRenderer(
@@ -172,6 +180,7 @@ fun GameScreenWrapper(
         viewModel.gyroController.start()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            glSurfaceView.onPause()
             viewModel.gyroController.stop()
         }
     }
@@ -566,14 +575,17 @@ fun GameScreenWrapper(
 
         if (isPaused && !hudState.matchEnded) {
             PauseOverlay(
+                mapName = hudState.mapId.displayName,
                 difficultyLabel = hudState.activeBotDifficulty.label,
                 activeWeapon = hudState.weapon,
                 activeSkin = settings.skinFor(hudState.weapon),
+                activeOperator = settings.operatorSkin,
                 cameraPerspective = settings.cameraPerspective,
                 shoulderOffset = settings.tppShoulderOffset,
                 onTogglePerspective = { viewModel.togglePerspective() },
                 onSwapShoulder = { viewModel.swapTppShoulder() },
                 onSelectSkin = viewModel::selectWeaponSkin,
+                onSelectOperator = viewModel::selectOperator,
                 onResume = { viewModel.setPaused(false) },
                 onSettings = { viewModel.openSettings(AppScreen.IN_GAME) },
                 onQuit = { viewModel.exitToHome() }
@@ -1292,26 +1304,30 @@ private fun SniperScopeOverlay(
 
 @Composable
 private fun SanitariumMiniRadar(hudState: HudState) {
+    val mapDef = remember(hudState.mapId) { TacticalMaps.get(hudState.mapId) }
     Surface(
         color = VoidObsidian.copy(alpha = 0.78f),
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, ArmorBorder)
+        border = BorderStroke(1.dp, hudState.mapId.accent.copy(alpha = 0.7f))
     ) {
         Canvas(modifier = Modifier.size(86.dp).padding(4.dp)) {
-            val scale = size.width / (SanitariumMap.ARENA_HALF * 2f)
+            val scale = size.width / (mapDef.arenaHalf * 2f)
             val cx = size.width / 2f
             val cy = size.height / 2f
 
-            // Draw Sanitarium main building footprint
-            val bLeft = cx + (-28f) * scale
-            val bTop = cy + (-28f) * scale
-            val bWidth = 56f * scale
-            val bHeight = 26f * scale
-            drawRect(
-                color = Color(0x448A95A5),
-                topLeft = Offset(bLeft, bTop),
-                size = Size(bWidth, bHeight)
-            )
+            // Draw real map cover footprints cleanly for situational awareness
+            for (b in mapDef.boxes) {
+                if (!b.blocksMovement || b.maxY - b.minY < 0.8f || b.maxX - b.minX > mapDef.arenaHalf * 1.9f) continue
+                val left = cx + b.minX * scale
+                val top = cy + b.minZ * scale
+                val w = ((b.maxX - b.minX) * scale).coerceAtLeast(2f)
+                val h = ((b.maxZ - b.minZ) * scale).coerceAtLeast(2f)
+                drawRect(
+                    color = Color(0x4C94A3B8),
+                    topLeft = Offset(left, top),
+                    size = Size(w, h)
+                )
+            }
 
             // Draw combatants
             for (c in hudState.minimapEntities) {
@@ -1356,7 +1372,7 @@ private fun ScoreboardModal(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("SANITARIUM 5V5 SCOREBOARD", style = MaterialTheme.typography.titleLarge, color = MythicGold)
+                    Text("${hudState.mapId.displayName} 5V5 SCOREBOARD", style = MaterialTheme.typography.titleLarge, color = MythicGold)
                     Text("TAP TO CLOSE", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = TextMuted)
                 }
 
@@ -1441,14 +1457,17 @@ private fun SlideSpeedLinesOverlay() {
 
 @Composable
 private fun PauseOverlay(
+    mapName: String,
     difficultyLabel: String,
     activeWeapon: WeaponType,
     activeSkin: WeaponSkin,
+    activeOperator: OperatorSkin,
     cameraPerspective: CameraPerspective,
     shoulderOffset: Float,
     onTogglePerspective: () -> Unit,
     onSwapShoulder: () -> Unit,
     onSelectSkin: (WeaponSkin) -> Unit,
+    onSelectOperator: (OperatorSkin) -> Unit,
     onResume: () -> Unit,
     onSettings: () -> Unit,
     onQuit: () -> Unit
@@ -1462,7 +1481,7 @@ private fun PauseOverlay(
         contentAlignment = Alignment.Center
     ) {
         Card(
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.90f),
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
             colors = CardDefaults.cardColors(containerColor = TacticalSlate),
             border = BorderStroke(1.5.dp, ArmorBorder),
             shape = RoundedCornerShape(16.dp)
@@ -1476,7 +1495,7 @@ private fun PauseOverlay(
             ) {
                 Text("MATCH PAUSED", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                 Text(
-                    "SANITARIUM 5V5 • BOTS: ${difficultyLabel.uppercase()} • ${cameraPerspective.label}",
+                    "$mapName 5V5 • BOTS: ${difficultyLabel.uppercase()} • ${cameraPerspective.label}",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
                     color = MythicGold
@@ -1544,6 +1563,39 @@ private fun PauseOverlay(
                                 fontWeight = FontWeight.Bold,
                                 color = if (selected) skin.uiAccent else TextSecondary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Quick Operator Switcher (visible immediately in 3rd Person!)
+                Text(
+                    text = "OPERATOR: ${activeOperator.opName} (${activeOperator.title.uppercase()})",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    color = activeOperator.uiAccent
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OperatorSkin.entries.forEach { op ->
+                        val sel = op == activeOperator
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSelectOperator(op) },
+                            color = if (sel) op.uiAccent.copy(alpha = 0.28f) else VoidObsidian,
+                            border = BorderStroke(1.dp, if (sel) op.uiAccent else ArmorBorder),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = op.opName.take(4),
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) op.uiAccent else TextSecondary,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp)
                             )
                         }
                     }

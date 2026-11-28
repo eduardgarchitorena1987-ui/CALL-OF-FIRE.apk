@@ -9,11 +9,13 @@ import com.example.engine.GameEngine
 import com.example.engine.GyroController
 import com.example.model.BotDifficulty
 import com.example.model.CameraPerspective
+import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
 import com.example.model.HudState
 import com.example.model.MatchMode
+import com.example.model.OperatorSkin
 import com.example.model.Team
 import com.example.model.WeaponSkin
 import com.example.model.WeaponType
@@ -117,6 +119,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectOperator(skin: OperatorSkin) {
+        audioEngine.playUiClick()
+        updateSettings { cur -> cur.copy(operatorSkin = skin) }
+    }
+
+    fun selectMap(mapId: GameMapId) {
+        audioEngine.playUiClick()
+        updateSettings { cur -> cur.copy(selectedMap = mapId) }
+    }
+
+    fun updatePlayerName(name: String) {
+        val cleaned = name.take(16)
+        updateSettings { cur -> cur.copy(playerName = cleaned.ifBlank { "GHOST-01" }) }
+    }
+
     fun selectDifficulty(difficulty: BotDifficulty) {
         audioEngine.playUiClick()
         _selectedDifficulty.value = difficulty
@@ -140,7 +157,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             difficulty = _selectedDifficulty.value,
             playerWeapon = _selectedWeapon.value,
             playerTeam = _selectedTeam.value,
-            targetScore = _selectedScoreLimit.value
+            targetScore = _selectedScoreLimit.value,
+            mapId = _settings.value.selectedMap
         )
         _isMatchPaused.value = false
         _currentScreen.value = AppScreen.IN_GAME

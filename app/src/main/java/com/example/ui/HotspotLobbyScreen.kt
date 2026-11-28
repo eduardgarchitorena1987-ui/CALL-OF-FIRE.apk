@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.BotDifficulty
+import com.example.model.GameMapId
 import com.example.model.LobbySlot
 import com.example.model.Team
 import com.example.model.WeaponType
@@ -79,6 +80,7 @@ fun HotspotLobbyScreen(
     playerName: String,
     selectedWeapon: WeaponType,
     selectedDifficulty: BotDifficulty,
+    selectedMap: GameMapId = GameMapId.CROSSFIRE,
     scoreLimit: Int,
     onSelectDifficulty: (BotDifficulty) -> Unit,
     onBack: () -> Unit
@@ -289,7 +291,7 @@ fun HotspotLobbyScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = TextPrimary
                             )
-                            Text("Map: Sanitarium • 5v5 Team Deathmatch", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text("Map: ${selectedMap.displayName} • 5v5 Team Deathmatch", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                         }
                         OutlinedButton(
                             onClick = {
@@ -381,7 +383,7 @@ fun HotspotLobbyScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("LAUNCH SANITARIUM 5V5", style = MaterialTheme.typography.labelLarge)
+                            Text("LAUNCH ${selectedMap.displayName} 5V5", style = MaterialTheme.typography.labelLarge)
                         }
                     } else {
                         Surface(

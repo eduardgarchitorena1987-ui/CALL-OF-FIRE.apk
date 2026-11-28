@@ -95,7 +95,13 @@ class ExampleUnitTest {
     @Test
     fun centered_sniper_and_shotgun_shots_damage_enemies() {
         val engine = GameEngine(TacticalAudioEngine())
-        engine.startOfflineMatch(BotDifficulty.EASY, WeaponType.SNIPER, Team.BLUE, 40)
+        engine.startOfflineMatch(
+            difficulty = BotDifficulty.EASY,
+            playerWeapon = WeaponType.SNIPER,
+            playerTeam = Team.BLUE,
+            targetScore = 40,
+            mapId = com.example.model.GameMapId.SANITARIUM
+        )
 
         val enemyId = engine.captureHudState().scoreboard.first { it.team == Team.RED }.id
         // Place local player in open courtyard facing +Z, enemy directly in front at 8m
@@ -154,5 +160,83 @@ class ExampleUnitTest {
         assertTrue("TPP camera should sit behind player", tppFrame.cameraPos.z < fppFrame.cameraPos.z - 1.5f)
         assertTrue("TPP camera should elevate by tppHeightOffset", tppFrame.cameraPos.y > fppFrame.cameraPos.y + 0.1f)
         assertTrue("TPP camera should shift over right shoulder", tppFrame.cameraPos.x < fppFrame.cameraPos.x - 0.3f)
+    }
+
+    @Test
+    fun all_five_maps_and_seven_operators_work_in_engine() {
+        val maps = com.example.model.GameMapId.entries
+        assertEquals(5, maps.size)
+        assertEquals(7, com.example.model.OperatorSkin.entries.size)
+
+        val engine = GameEngine(TacticalAudioEngine())
+        engine.settings = GameSettings(
+            playerName = "VALKYRIE-99",
+            operatorSkin = com.example.model.OperatorSkin.SIREN_VALKYRIE
+        )
+
+        for (mapId in maps) {
+            val mapDef = com.example.map.TacticalMaps.get(mapId)
+            assertTrue("${mapId.name} needs >=5 blue spawns", mapDef.blueSpawns.size >= 5)
+            assertTrue("${mapId.name} needs >=5 red spawns", mapDef.redSpawns.size >= 5)
+            assertTrue("${mapId.name} needs waypoints", mapDef.waypoints.isNotEmpty())
+            (mapDef.blueSpawns + mapDef.redSpawns).forEach { sp ->
+                val resolved = mapDef.resolveHorizontal(sp.x, sp.y, sp.z, 0.42f, 1.82f)
+                assertTrue(
+                    "${mapId.name} spawn ($sp) overlaps cover",
+                    kotlin.math.abs(resolved.first - sp.x) < 0.05f && kotlin.math.abs(resolved.second - sp.z) < 0.05f
+                )
+            }
+
+            engine.startOfflineMatch(
+                difficulty = BotDifficulty.NORMAL,
+                playerWeapon = WeaponType.SNIPER,
+                playerTeam = Team.BLUE,
+                targetScore = 40,
+                mapId = mapId
+            )
+
+            val hud = engine.captureHudState()
+            val frame = engine.captureRenderFrame()
+            assertEquals(mapId, hud.mapId)
+            assertEquals(mapId, frame.mapId)
+            assertEquals(10, hud.scoreboard.size)
+
+            val localSnap = frame.combatants.first { it.isLocalPlayer }
+            assertEquals("VALKYRIE-99", localSnap.name)
+            assertEquals(com.example.model.OperatorSkin.SIREN_VALKYRIE, localSnap.operatorSkin)
+        }
+    }
+
+    @Test
+    fun full_gameplay_loop_runs_cleanly_across_all_maps() {
+        val engine = GameEngine(TacticalAudioEngine())
+        for (mapId in com.example.model.GameMapId.entries) {
+            engine.settings = GameSettings(
+                cameraPerspective = if (mapId.ordinal % 2 == 0) CameraPerspective.FIRST_PERSON else CameraPerspective.THIRD_PERSON,
+                selectedMap = mapId
+            )
+            engine.startOfflineMatch(
+                difficulty = BotDifficulty.HARD,
+                playerWeapon = WeaponType.SNIPER,
+                playerTeam = Team.BLUE,
+                targetScore = 40,
+                mapId = mapId
+            )
+            for (tick in 0 until 240) {
+                engine.setJoystick(if (tick % 60 < 30) 0.3f else -0.3f, 1f)
+                engine.addLookDelta(0.5f, if (tick % 40 < 20) 0.1f else -0.1f)
+                engine.setAds(tick % 50 in 10..25)
+                engine.setFireHeld(tick % 25 == 12)
+                if (tick == 70) engine.requestSlide()
+                if (tick == 110) engine.requestReload()
+                if (tick == 150) engine.requestSwapWeapon()
+                if (tick == 190) engine.requestJump()
+                engine.step(0.016f)
+                val hud = engine.captureHudState()
+                val frame = engine.captureRenderFrame()
+                assertEquals(10, hud.scoreboard.size)
+                assertEquals(10, frame.combatants.size)
+            }
+        }
     }
 }

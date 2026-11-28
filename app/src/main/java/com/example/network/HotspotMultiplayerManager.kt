@@ -3,6 +3,7 @@ package com.example.network
 import com.example.engine.GameEngine
 import com.example.model.BotDifficulty
 import com.example.model.DiscoveredRoom
+import com.example.model.GameMapId
 import com.example.model.KillFeedEntry
 import com.example.model.LobbySlot
 import com.example.model.MatchMode
@@ -152,7 +153,8 @@ class HotspotMultiplayerManager(
                 ds = DatagramSocket().apply { broadcast = true }
                 while (isActive && _isHosting.value) {
                     val humanCount = _lobbySlots.value.count { it.isHuman }
-                    val payload = "COF_ROOM|SANITARIUM 5V5|$hostName|$humanCount|${activeDifficulty.ordinal}"
+                    val mapTitle = gameEngine.settings.selectedMap.displayName
+                    val payload = "COF_ROOM|$mapTitle 5V5|$hostName|$humanCount|${activeDifficulty.ordinal}"
                         .toByteArray(Charsets.UTF_8)
                     val targets = buildBroadcastTargets(_localIp.value)
                     for (addr in targets) {
@@ -285,12 +287,14 @@ class HotspotMultiplayerManager(
     fun hostStartMatch(scoreLimit: Int = 40) {
         if (!_isHosting.value) return
         val slots = _lobbySlots.value
+        val activeMap = gameEngine.settings.selectedMap
         gameEngine.startHotspotMatch(
             mode = MatchMode.HOTSPOT_HOST,
             slots = slots,
             localSlotIndex = _localSlotIndex.value,
             difficulty = activeDifficulty,
-            targetScore = scoreLimit
+            targetScore = scoreLimit,
+            mapId = activeMap
         )
         gameEngine.onRemoteKillEvent = { entry ->
             val msg = "KILL|${entry.killerName}|${entry.killerTeam.ordinal}|${entry.victimName}|${entry.victimTeam.ordinal}|${entry.weapon.ordinal}|${if (entry.isHeadshot) 1 else 0}"
@@ -298,7 +302,7 @@ class HotspotMultiplayerManager(
         }
         startHostStateSyncLoop()
         scope.launch {
-            connectedClients.forEach { it.writer.println("START|${activeDifficulty.ordinal}|$scoreLimit") }
+            connectedClients.forEach { it.writer.println("START|${activeDifficulty.ordinal}|$scoreLimit|${activeMap.ordinal}") }
         }
         _matchLaunched.value = true
     }
@@ -379,12 +383,15 @@ class HotspotMultiplayerManager(
                         "START" -> {
                             val diff = BotDifficulty.entries.getOrNull(parts.getOrNull(1)?.toIntOrNull() ?: 1) ?: activeDifficulty
                             val limit = parts.getOrNull(2)?.toIntOrNull() ?: 40
+                            val mapId = GameMapId.entries.getOrNull(parts.getOrNull(3)?.toIntOrNull() ?: 4)
+                                ?: gameEngine.settings.selectedMap
                             gameEngine.startHotspotMatch(
                                 mode = MatchMode.HOTSPOT_CLIENT,
                                 slots = _lobbySlots.value,
                                 localSlotIndex = _localSlotIndex.value,
                                 difficulty = diff,
-                                targetScore = limit
+                                targetScore = limit,
+                                mapId = mapId
                             )
                             gameEngine.onLocalShotEvent = { w, origin, dir ->
                                 scope.launch {

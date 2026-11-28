@@ -63,6 +63,10 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         onSelectWeapon = vm::selectWeapon,
                         onSelectSkin = vm::selectWeaponSkin,
+                        onSelectOperator = vm::selectOperator,
+                        onSelectMap = vm::selectMap,
+                        onUpdatePlayerName = vm::updatePlayerName,
+                        onTogglePerspective = vm::togglePerspective,
                         onSelectDifficulty = vm::selectDifficulty,
                         onSelectTeam = vm::selectTeam,
                         onSelectScoreLimit = vm::selectScoreLimit,
@@ -76,6 +80,7 @@ class MainActivity : ComponentActivity() {
                         playerName = settings.playerName,
                         selectedWeapon = selectedWeapon,
                         selectedDifficulty = selectedDifficulty,
+                        selectedMap = settings.selectedMap,
                         scoreLimit = selectedScoreLimit,
                         onSelectDifficulty = vm::selectDifficulty,
                         onBack = vm::exitToHome

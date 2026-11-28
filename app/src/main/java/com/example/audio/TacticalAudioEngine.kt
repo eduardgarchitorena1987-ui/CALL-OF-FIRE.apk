@@ -146,17 +146,20 @@ class TacticalAudioEngine {
                     }
                 }
 
-                if (hasSound) {
-                    val master = (masterVolume * sfxVolume).coerceIn(0f, 1.4f)
-                    for (s in 0 until chunkSamples) {
-                        val shaped = tanh((mixFloat[s] * master).toDouble()).toFloat()
-                        mixShort[s] = (shaped * 32767f).toInt().coerceIn(-32767, 32767).toShort()
+                val writeOk = runCatching {
+                    if (hasSound) {
+                        val master = (masterVolume * sfxVolume).coerceIn(0f, 1.4f)
+                        for (s in 0 until chunkSamples) {
+                            val shaped = tanh((mixFloat[s] * master).toDouble()).toFloat()
+                            mixShort[s] = (shaped * 32767f).toInt().coerceIn(-32767, 32767).toShort()
+                        }
+                        track.write(mixShort, 0, chunkSamples) >= 0
+                    } else {
+                        mixShort.fill(0)
+                        track.write(mixShort, 0, chunkSamples) >= 0
                     }
-                    track.write(mixShort, 0, chunkSamples)
-                } else {
-                    mixShort.fill(0)
-                    track.write(mixShort, 0, chunkSamples)
-                }
+                }.getOrDefault(false)
+                if (!writeOk && !running) break
             }
 
             runCatching {

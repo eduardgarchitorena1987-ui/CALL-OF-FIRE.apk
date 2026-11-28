@@ -7,11 +7,13 @@ import android.opengl.Matrix
 import com.example.engine.GameEngine
 import com.example.engine.GyroController
 import com.example.map.MapBox
+import com.example.map.MapDefinition
 import com.example.map.MapMaterial
 import com.example.map.MapRamp
-import com.example.map.SanitariumMap
+import com.example.map.TacticalMaps
 import com.example.model.CameraPerspective
 import com.example.model.CombatantSnapshot
+import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.KillEffectSnapshot
 import com.example.model.Stance
@@ -43,6 +45,7 @@ class SanitariumRenderer(
     private var uTexLoc = 0
     private var uCamPosLoc = 0
     private var uFogEnabledLoc = 0
+    private var uFogColorLoc = 0
     private var uMuzzlePosLoc = 0
     private var uMuzzleStrengthLoc = 0
     private var uUnlitLoc = 0
@@ -67,6 +70,7 @@ class SanitariumRenderer(
 
     private class StaticMesh(val vboId: Int, val vertexCount: Int)
     private val mapMeshes = HashMap<MapMaterial, StaticMesh>()
+    private var builtMapId: GameMapId? = null
     private lateinit var unitCubeMesh: StaticMesh
     private lateinit var diamondCoreMesh: StaticMesh
     private lateinit var bevelWedgeMesh: StaticMesh
@@ -99,6 +103,7 @@ class SanitariumRenderer(
         uTexLoc = GLES30.glGetUniformLocation(program, "uTex")
         uCamPosLoc = GLES30.glGetUniformLocation(program, "uCamPos")
         uFogEnabledLoc = GLES30.glGetUniformLocation(program, "uFogEnabled")
+        uFogColorLoc = GLES30.glGetUniformLocation(program, "uFogColor")
         uMuzzlePosLoc = GLES30.glGetUniformLocation(program, "uMuzzlePos")
         uMuzzleStrengthLoc = GLES30.glGetUniformLocation(program, "uMuzzleStrength")
         uUnlitLoc = GLES30.glGetUniformLocation(program, "uUnlit")
@@ -110,7 +115,9 @@ class SanitariumRenderer(
         soldierArmorTexture = TextureGenerator.loadSoldierArmorTexture()
         whiteTexture = TextureGenerator.createWhiteTexture()
 
-        buildSanitariumStaticMeshes()
+        mapMeshes.clear()
+        builtMapId = null
+        buildStaticMeshesForMap(TacticalMaps.get(gameEngine.captureRenderFrame().mapId))
         unitCubeMesh = createUnitCubeMesh()
         diamondCoreMesh = createDiamondCoreMesh()
         bevelWedgeMesh = createBevelWedgeMesh()
@@ -163,7 +170,7 @@ class SanitariumRenderer(
             }
             val (gYaw, gPitch) = gyroController.consumeDeltaDegrees()
             if (gyroActive) {
-                val sens = settings.gyroSensitivity * 1.4f
+                val sens = settings.gyroSensitivity * 1.15f
                 val pitchSign = if (settings.invertGyroY) -1f else 1f
                 gameEngine.addLookDelta(gYaw * sens, gPitch * sens * pitchSign)
             }
@@ -171,13 +178,19 @@ class SanitariumRenderer(
         }
 
         val frame = gameEngine.captureRenderFrame()
+        val mapDef = TacticalMaps.get(frame.mapId)
+        if (frame.mapId != builtMapId) {
+            buildStaticMeshesForMap(mapDef)
+        }
 
+        val (skyR, skyG, skyB) = frame.mapId.skyRgb
         GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        GLES30.glClearColor(skyR, skyG, skyB, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glUseProgram(program)
 
         val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
-        Matrix.perspectiveM(projMatrix, 0, frame.fovDeg, aspect, 0.1f, 160f)
+        Matrix.perspectiveM(projMatrix, 0, frame.fovDeg, aspect, 0.1f, 190f)
 
         val yr = Math.toRadians(frame.cameraYawDeg.toDouble())
         val pr = Math.toRadians(frame.cameraPitchDeg.toDouble())
@@ -203,6 +216,7 @@ class SanitariumRenderer(
 
         GLES30.glUniform3f(uCamPosLoc, frame.cameraPos.x, frame.cameraPos.y, frame.cameraPos.z)
         GLES30.glUniform1i(uFogEnabledLoc, if (settings.graphicsQuality.fogEnabled) 1 else 0)
+        GLES30.glUniform3f(uFogColorLoc, skyR, skyG, skyB)
 
         // Dynamic muzzle flash point light
         val flashStrength = if (settings.graphicsQuality.dynamicLights && settings.dynamicShadows && frame.muzzleFlashTimer > 0f) {
@@ -216,16 +230,25 @@ class SanitariumRenderer(
         )
         GLES30.glUniform1f(uMuzzleStrengthLoc, flashStrength)
 
-        // 0. Atmospheric Sunlit Sky Horizon & Distant Sun Glow
+        // 0. Atmospheric Sky Horizon Glow, Distant Skyline & Sun Halo
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
         GLES30.glUniform1i(uUnlitLoc, 1)
         GLES30.glDepthMask(false)
-        drawBoxTransform(frame.cameraPos.x + 36f, frame.cameraPos.y + 44f, frame.cameraPos.z + 28f, 9f, 9f, 9f, 45f, 30f, 1.0f, 0.94f, 0.78f, 0.95f)
-        drawBoxTransform(frame.cameraPos.x + 36f, frame.cameraPos.y + 44f, frame.cameraPos.z + 28f, 22f, 22f, 22f, 20f, 15f, 0.96f, 0.84f, 0.64f, 0.28f)
+        // Warm sun disc & outer golden-white solar bloom
+        drawBoxTransform(frame.cameraPos.x + 44f, frame.cameraPos.y + 46f, frame.cameraPos.z + 36f, 10f, 10f, 10f, 45f, 30f, 1.0f, 0.95f, 0.80f, 0.95f)
+        drawBoxTransform(frame.cameraPos.x + 44f, frame.cameraPos.y + 46f, frame.cameraPos.z + 36f, 28f, 28f, 28f, 20f, 15f, 0.98f, 0.84f, 0.62f, 0.28f)
+        // Distant misty skyline blocks framing all 4 horizons for tactical map scale
+        val skySilhouetteR = (skyR * 0.62f).coerceIn(0.10f, 0.55f)
+        val skySilhouetteG = (skyG * 0.62f).coerceIn(0.10f, 0.55f)
+        val skySilhouetteB = (skyB * 0.68f).coerceIn(0.14f, 0.62f)
+        drawBoxTransform(0f, 14f, -68f, 120f, 28f, 8f, 0f, 0f, skySilhouetteR, skySilhouetteG, skySilhouetteB, 0.48f)
+        drawBoxTransform(0f, 12f, 68f, 120f, 24f, 8f, 0f, 0f, skySilhouetteR, skySilhouetteG, skySilhouetteB, 0.45f)
+        drawBoxTransform(-68f, 13f, 0f, 8f, 26f, 120f, 0f, 0f, skySilhouetteR, skySilhouetteG, skySilhouetteB, 0.46f)
+        drawBoxTransform(68f, 15f, 0f, 8f, 30f, 120f, 0f, 0f, skySilhouetteR, skySilhouetteG, skySilhouetteB, 0.48f)
         GLES30.glDepthMask(true)
 
-        // 1. Draw Sanitarium World Geometry
+        // 1. Draw Active Map World Geometry
         Matrix.setIdentityM(modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uModelLoc, 1, false, modelMatrix, 0)
         GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vpMatrix, 0)
@@ -233,7 +256,7 @@ class SanitariumRenderer(
         GLES30.glUniform1i(uUnlitLoc, 0)
 
         GLES30.glUniform1i(uIsViewmodelLoc, 0)
-        GLES30.glUniform1f(uSpecStrengthLoc, 0.20f)
+        GLES30.glUniform1f(uSpecStrengthLoc, 0.22f)
 
         for ((mat, mesh) in mapMeshes) {
             val texId = materialTextures[mat] ?: whiteTexture
@@ -243,20 +266,18 @@ class SanitariumRenderer(
             drawStaticMesh(mesh)
         }
 
-        // 1b. Architectural Ground Contact Shadows & Sanitarium Emergency Beacons
+        // 1b. Per-Map Ground Contact Shadows & Tactical Emergency Beacons
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
         GLES30.glUniform1i(uUnlitLoc, 1)
-        drawBoxTransform(-16.0f, 0.015f, 11.5f, 5.8f, 0.015f, 3.8f, 0f, 0f, 0.04f, 0.05f, 0.06f, 0.42f)
-        drawBoxTransform(16.0f, 0.015f, 11.5f, 5.8f, 0.015f, 3.8f, 0f, 0f, 0.04f, 0.05f, 0.06f, 0.42f)
-        drawBoxTransform(0f, 0.015f, 13.2f, 6.8f, 0.015f, 6.8f, 0f, 0f, 0.04f, 0.05f, 0.06f, 0.38f)
-
-        val flicker = if ((sin(pulseTime * 2.7f) + sin(pulseTime * 6.3f)) > -0.6f) 1.0f else 0.25f
-        drawBoxTransform(-8.5f, 6.85f, -13.5f, 1.4f, 0.12f, 0.35f, 0f, 0f, 0.55f, 0.85f, 1.0f, 0.9f)
-        drawBoxTransform(8.5f, 6.85f, -13.5f, 1.4f, 0.12f, 0.35f, 0f, 0f, 0.55f, 0.85f, 1.0f, 0.9f)
-        drawBoxTransform(-23.5f, 6.85f, -14.0f, 0.35f, 0.14f, 1.2f, 0f, 0f, 1.0f * flicker, 0.14f, 0.12f, 0.95f)
-        drawBoxTransform(23.5f, 6.85f, -14.0f, 0.35f, 0.14f, 1.2f, 0f, 0f, 1.0f * flicker, 0.14f, 0.12f, 0.95f)
-        drawBoxTransform(0f, 3.25f, -1.9f, 2.6f, 0.14f, 0.18f, 0f, 0f, 1.0f, 0.42f, 0.12f, 0.9f)
+        for (sh in mapDef.shadows) {
+            drawBoxTransform(sh.x, 0.015f, sh.z, sh.sx, 0.015f, sh.sz, 0f, 0f, 0.04f, 0.05f, 0.06f, sh.alpha)
+        }
+        val flicker = if ((sin(pulseTime * 2.7f) + sin(pulseTime * 6.3f)) > -0.6f) 1.0f else 0.28f
+        for (b in mapDef.beacons) {
+            val mult = if (b.flickers) flicker else 1.0f
+            drawBoxTransform(b.x, b.y, b.z, b.sx, b.sy, b.sz, 0f, 0f, b.r * mult, b.g * mult, b.b * mult, 0.92f)
+        }
         GLES30.glUniform1i(uUnlitLoc, 0)
 
         // 2. Draw Realistic Articulated Combatants (including local player in 3rd Person!)
@@ -365,17 +386,21 @@ class SanitariumRenderer(
 
     private fun drawSoldier(c: CombatantSnapshot, weaponSkin: WeaponSkin) {
         val isBlue = c.team == Team.BLUE
-        val teamR = if (isBlue) 0.16f else 0.88f
-        val teamG = if (isBlue) 0.62f else 0.18f
-        val teamB = if (isBlue) 0.96f else 0.20f
+        val teamR = if (isBlue) 0.16f else 0.92f
+        val teamG = if (isBlue) 0.64f else 0.18f
+        val teamB = if (isBlue) 0.98f else 0.20f
 
-        // Realistic dark olive-charcoal BDU & plate-carrier vest
-        val bduR = if (isBlue) 0.20f else 0.24f
-        val bduG = if (isBlue) 0.24f else 0.22f
-        val bduB = if (isBlue) 0.28f else 0.21f
-        val vestR = 0.16f
-        val vestG = 0.18f
-        val vestB = 0.17f
+        val op = c.operatorSkin
+        val (armR, armG, armB) = op.armorRgb
+        val (accR, accG, accB) = op.accentRgb
+        val (glR, glG, glB) = op.glowRgb
+
+        val bduR = armR * 0.78f + (if (isBlue) 0.04f else 0.08f)
+        val bduG = armG * 0.78f + 0.05f
+        val bduB = armB * 0.78f + (if (isBlue) 0.08f else 0.04f)
+        val vestR = (armR * 1.15f).coerceAtMost(0.95f)
+        val vestG = (armG * 1.15f).coerceAtMost(0.95f)
+        val vestB = (armB * 1.15f).coerceAtMost(0.95f)
         val skinR = 0.62f
         val skinG = 0.46f
         val skinB = 0.38f
@@ -403,13 +428,13 @@ class SanitariumRenderer(
         GLES30.glUniform1i(uUnlitLoc, 1)
         drawBoxTransform(
             c.x, c.y + 0.02f, c.z,
-            0.82f, 0.018f, 0.82f, c.yawDeg, 0f,
-            0.03f, 0.04f, 0.05f, 0.52f,
+            0.84f, 0.018f, 0.84f, c.yawDeg, 0f,
+            0.03f, 0.04f, 0.05f, 0.54f,
             cylinderMesh
         )
         GLES30.glUniform1i(uUnlitLoc, 0)
 
-        // Textured Kevlar / Tactical BDU legs, boots & kneepads
+        // Textured Operator Armored Legs, Boots & Kneepads
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, soldierArmorTexture)
         val thighH = 0.38f * heightScale
         val shinH = 0.38f * heightScale
@@ -417,25 +442,25 @@ class SanitariumRenderer(
             val sx = rx * 0.14f * side
             val sz = rz * 0.14f * side
             val swing = legSwing * side
-            // Combat Boot
+            // Combat Boot with Operator Trim
             drawBoxTransform(
                 c.x + sx + fx * swing * 1.15f, c.y + 0.09f * heightScale, c.z + sz + fz * swing * 1.15f,
                 0.15f, 0.18f * heightScale, 0.25f, c.yawDeg, 0f,
-                0.11f, 0.11f, 0.12f, 1f
+                0.11f, 0.11f, 0.13f, 1f
             )
-            // Lower Shin + Tactical Knee Pad
+            // Lower Shin + Operator Accent Knee Guard
             drawBoxTransform(
                 c.x + sx + fx * swing * 0.85f, c.y + 0.26f * heightScale, c.z + sz + fz * swing * 0.85f,
                 0.17f, shinH, 0.18f, c.yawDeg, swing * 38f,
-                bduR * 1.4f, bduG * 1.4f, bduB * 1.4f, 1f,
+                bduR * 1.45f, bduG * 1.45f, bduB * 1.45f, 1f,
                 cylinderMesh
             )
             drawBoxTransform(
                 c.x + sx + fx * (swing * 0.85f + 0.08f), c.y + 0.42f * heightScale, c.z + sz + fz * (swing * 0.85f + 0.08f),
                 0.14f, 0.11f * heightScale, 0.07f, c.yawDeg, 0f,
-                vestR, vestG, vestB, 1f
+                accR, accG, accB, 1f
             )
-            // Upper Thigh + Holster Strap
+            // Upper Thigh
             drawBoxTransform(
                 c.x + sx + fx * swing * 0.35f, c.y + 0.60f * heightScale, c.z + sz + fz * swing * 0.35f,
                 0.20f, thighH, 0.21f, c.yawDeg, -swing * 30f,
@@ -444,55 +469,75 @@ class SanitariumRenderer(
             )
         }
 
-        // Tactical Utility Belt & Plate Carrier Torso
+        // Tactical Utility Belt & Mythic Plate Carrier Torso
         val torsoY = c.y + 1.07f * heightScale
         drawBoxTransform(
             c.x, c.y + 0.80f * heightScale, c.z,
             0.44f, 0.13f * heightScale, 0.30f, c.yawDeg, 0f,
-            vestR, vestG, vestB, 1f
+            accR * 0.65f, accG * 0.65f, accB * 0.65f, 1f
         )
         drawBoxTransform(
             c.x, torsoY, c.z,
             0.46f, 0.56f * heightScale, 0.28f, c.yawDeg, leanPitch,
             bduR * 1.45f, bduG * 1.45f, bduB * 1.45f, 1f
         )
-        // Front Ballistic Plate Rig (bevelWedgeMesh) + Chest Ammo Pouches + Rear Comms Pack
+        // Front Sculpted Ballistic Armor Rig + Operator Accent Ribs
         drawBoxTransform(
             c.x + fx * 0.04f, torsoY + 0.05f * heightScale, c.z + fz * 0.04f,
-            0.42f, 0.38f * heightScale, 0.31f, c.yawDeg, leanPitch,
-            vestR * 1.3f, vestG * 1.3f, vestB * 1.3f, 1f,
+            0.44f, 0.40f * heightScale, 0.32f, c.yawDeg, leanPitch,
+            vestR * 1.25f, vestG * 1.25f, vestB * 1.25f, 1f,
             bevelWedgeMesh
         )
-        // Team IFF Chest Strip & Shoulder Pauldrons (clear friend-or-foe silhouette)
+
+        // Emissive Operator Chest Core + Unmistakable Team IFF Strip
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
+        GLES30.glUniform1i(uUnlitLoc, 1)
         drawBoxTransform(
-            c.x + fx * 0.16f, torsoY + 0.09f * heightScale, c.z + fz * 0.16f,
-            0.28f, 0.06f * heightScale, 0.04f, c.yawDeg, leanPitch,
+            c.x + fx * 0.165f, torsoY + 0.10f * heightScale, c.z + fz * 0.165f,
+            0.12f, 0.14f * heightScale, 0.05f, c.yawDeg, leanPitch,
+            glR, glG, glB, 0.96f,
+            diamondCoreMesh
+        )
+        drawBoxTransform(
+            c.x + fx * 0.155f, torsoY - 0.04f * heightScale, c.z + fz * 0.155f,
+            0.30f, 0.055f * heightScale, 0.045f, c.yawDeg, leanPitch,
             teamR, teamG, teamB, 1f
         )
+        GLES30.glUniform1i(uUnlitLoc, 0)
+
+        // Rear Tactical Spine Pack / Cape Fin
         drawBoxTransform(
             c.x - fx * 0.17f, torsoY + 0.04f * heightScale, c.z - fz * 0.17f,
-            0.30f, 0.36f * heightScale, 0.14f, c.yawDeg, leanPitch,
+            0.30f, 0.38f * heightScale, 0.14f, c.yawDeg, leanPitch,
             vestR, vestG, vestB, 1f
         )
-        // Radio Antenna on right shoulder pack
         drawBoxTransform(
             c.x - fx * 0.18f - rx * 0.12f, torsoY + 0.34f * heightScale, c.z - fz * 0.18f - rz * 0.12f,
-            0.018f, 0.34f * heightScale, 0.018f, c.yawDeg, 0f,
-            0.12f, 0.12f, 0.13f, 1f,
+            0.020f, 0.36f * heightScale, 0.020f, c.yawDeg, 0f,
+            accR, accG, accB, 1f,
             cylinderMesh
         )
 
-        // Articulated Shoulders, Arms & Gloved Hands Aiming Weapon
+        // Articulated Shoulders, Arms & Pauldron Armor Fins
         val armPitch = -c.pitchDeg * 0.55f
         for (side in listOf(-1f, 1f)) {
             val shX = c.x + rx * 0.27f * side
             val shZ = c.z + rz * 0.27f * side
             val shY = torsoY + 0.21f * heightScale
-            // Shoulder Pauldron with Team Armband
-            drawBoxTransform(shX, shY, shZ, 0.16f, 0.16f, 0.18f, c.yawDeg, 0f, bduR * 1.2f, bduG * 1.2f, bduB * 1.2f, 1f, domeMesh)
-            drawBoxTransform(shX, shY - 0.05f, shZ, 0.165f, 0.045f, 0.165f, c.yawDeg, 0f, teamR, teamG, teamB, 1f, cylinderMesh)
-            // Forearm reaching forward toward weapon grip/forend
+            drawBoxTransform(shX, shY, shZ, 0.17f, 0.17f, 0.19f, c.yawDeg, 0f, vestR * 1.25f, vestG * 1.25f, vestB * 1.25f, 1f, domeMesh)
+            if (op.helmetStyle >= 1) {
+                drawBoxTransform(
+                    shX + rx * 0.05f * side, shY + 0.09f * heightScale, shZ + rz * 0.05f * side,
+                    0.07f, 0.16f * heightScale, 0.14f, c.yawDeg, -18f,
+                    accR, accG, accB, 1f,
+                    bevelWedgeMesh
+                )
+            }
+            // Team IFF Armband
+            GLES30.glUniform1i(uUnlitLoc, 1)
+            drawBoxTransform(shX, shY - 0.05f, shZ, 0.172f, 0.048f, 0.172f, c.yawDeg, 0f, teamR, teamG, teamB, 1f, cylinderMesh)
+            GLES30.glUniform1i(uUnlitLoc, 0)
+
             val reachFwd = if (side < 0f) 0.26f else 0.36f
             val reachSide = if (side < 0f) -0.15f else -0.04f
             drawBoxTransform(
@@ -501,39 +546,60 @@ class SanitariumRenderer(
                 c.z + fz * reachFwd + rz * reachSide,
                 0.11f, 0.30f, 0.11f,
                 c.yawDeg, 72f + armPitch,
-                bduR * 1.3f, bduG * 1.3f, bduB * 1.3f, 1f,
+                bduR * 1.35f, bduG * 1.35f, bduB * 1.35f, 1f,
                 cylinderMesh
             )
-            // Tactical Gloved Hand
             drawBoxTransform(
                 c.x + fx * (reachFwd + 0.10f) + rx * reachSide,
                 torsoY + 0.10f * heightScale,
                 c.z + fz * (reachFwd + 0.10f) + rz * reachSide,
-                0.085f, 0.085f, 0.10f,
+                0.088f, 0.088f, 0.10f,
                 c.yawDeg, armPitch,
-                0.14f, 0.14f, 0.15f, 1f
+                accR * 0.7f, accG * 0.7f, accB * 0.7f, 1f
             )
         }
 
-        // Neck, Balaclava Face, Ballistic Helmet & NVG Goggles
+        // Head, Mask & Signature Operator Helmet Silhouette
         val headY = c.y + (1.60f * heightScale)
-        drawBoxTransform(c.x, headY - 0.14f, c.z, 0.15f, 0.14f, 0.15f, c.yawDeg, 0f, skinR * 0.7f, skinG * 0.7f, skinB * 0.7f, 1f, cylinderMesh)
-        // Lower Balaclava / Face Mask
-        drawBoxTransform(c.x, headY - 0.03f, c.z, 0.24f, 0.22f, 0.26f, c.yawDeg, c.pitchDeg * 0.3f, 0.13f, 0.14f, 0.15f, 1f, cylinderMesh)
-        // Rounded Ballistic Combat Helmet
-        drawBoxTransform(c.x, headY + 0.04f, c.z, 0.32f, 0.28f, 0.34f, c.yawDeg, c.pitchDeg * 0.3f, 0.19f, 0.21f, 0.22f, 1f, domeMesh)
-        // Helmet NVG Shroud Mount
-        drawBoxTransform(
-            c.x + fx * 0.15f, headY + 0.11f, c.z + fz * 0.15f,
-            0.09f, 0.07f, 0.07f, c.yawDeg, c.pitchDeg * 0.3f,
-            0.10f, 0.11f, 0.12f, 1f
-        )
-        // Tactical Glowing Combat Goggles (Red/Amber for enemy visibility, Blue for squad)
+        drawBoxTransform(c.x, headY - 0.14f, c.z, 0.15f, 0.14f, 0.15f, c.yawDeg, 0f, skinR * 0.65f, skinG * 0.65f, skinB * 0.65f, 1f, cylinderMesh)
+        // Lower Mask / Armored Jaw
+        drawBoxTransform(c.x, headY - 0.03f, c.z, 0.24f, 0.22f, 0.26f, c.yawDeg, c.pitchDeg * 0.3f, vestR * 0.85f, vestG * 0.85f, vestB * 0.85f, 1f, cylinderMesh)
+        // Helmet Shell
+        drawBoxTransform(c.x, headY + 0.04f, c.z, 0.32f, 0.28f, 0.34f, c.yawDeg, c.pitchDeg * 0.3f, vestR * 1.1f, vestG * 1.1f, vestB * 1.1f, 1f, domeMesh)
+
+        when (op.helmetStyle) {
+            1 -> {
+                // Valkyrie Winged Crown Fins (Siren)
+                drawBoxTransform(c.x - rx * 0.15f, headY + 0.13f, c.z - rz * 0.15f, 0.06f, 0.20f, 0.14f, c.yawDeg - 18f, -18f, accR, accG, accB, 1f, bevelWedgeMesh)
+                drawBoxTransform(c.x + rx * 0.15f, headY + 0.13f, c.z + rz * 0.15f, 0.06f, 0.20f, 0.14f, c.yawDeg + 18f, -18f, accR, accG, accB, 1f, bevelWedgeMesh)
+            }
+            2 -> {
+                // Mythic Spiked Crown / Oni Horns (Lazarus, Templar, Ronin)
+                drawBoxTransform(c.x - rx * 0.11f, headY + 0.17f, c.z - rz * 0.11f, 0.045f, 0.24f, 0.045f, c.yawDeg, -14f, accR, accG, accB, 1f, diamondCoreMesh)
+                drawBoxTransform(c.x + rx * 0.11f, headY + 0.17f, c.z + rz * 0.11f, 0.045f, 0.24f, 0.045f, c.yawDeg, -14f, accR, accG, accB, 1f, diamondCoreMesh)
+                drawBoxTransform(c.x, headY + 0.19f, c.z, 0.055f, 0.20f, 0.055f, c.yawDeg, -10f, glR, glG, glB, 1f, diamondCoreMesh)
+            }
+            3 -> {
+                // Cyber Blade Crest (Spectre)
+                drawBoxTransform(c.x, headY + 0.16f, c.z - fz * 0.02f, 0.045f, 0.18f, 0.32f, c.yawDeg, -10f, accR, accG, accB, 1f, bevelWedgeMesh)
+            }
+            else -> {
+                // Tactical NVG Shroud Mount (Ghost, Spec Ops)
+                drawBoxTransform(
+                    c.x + fx * 0.15f, headY + 0.11f, c.z + fz * 0.15f,
+                    0.09f, 0.07f, 0.07f, c.yawDeg, c.pitchDeg * 0.3f,
+                    accR * 0.6f, accG * 0.6f, accB * 0.6f, 1f
+                )
+            }
+        }
+
+        // Signature Glowing Operator Visor + Team Eye Highlight
         GLES30.glUniform1i(uUnlitLoc, 1)
+        val visorHeight = if (op.helmetStyle == 1) 0.11f else 0.068f
         drawBoxTransform(
-            c.x + fx * 0.14f, headY + 0.02f, c.z + fz * 0.14f,
-            0.22f, 0.068f, 0.055f, c.yawDeg, c.pitchDeg * 0.3f,
-            teamR, teamG, teamB, 1f
+            c.x + fx * 0.145f, headY + 0.02f, c.z + fz * 0.145f,
+            0.22f, visorHeight, 0.055f, c.yawDeg, c.pitchDeg * 0.3f,
+            glR, glG, glB, 0.98f
         )
         GLES30.glUniform1i(uUnlitLoc, 0)
 
@@ -861,24 +927,30 @@ class SanitariumRenderer(
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
 
-    private fun buildSanitariumStaticMeshes() {
+    private fun buildStaticMeshesForMap(mapDef: MapDefinition) {
+        if (mapMeshes.isNotEmpty()) {
+            val ids = mapMeshes.values.map { it.vboId }.toIntArray()
+            GLES30.glDeleteBuffers(ids.size, ids, 0)
+            mapMeshes.clear()
+        }
+
         val grouped = HashMap<MapMaterial, ArrayList<Float>>()
         for (m in MapMaterial.entries) grouped[m] = ArrayList()
 
-        for (box in SanitariumMap.boxes) {
+        for (box in mapDef.boxes) {
             appendBoxVertices(grouped.getValue(box.material), box)
         }
-        for (ramp in SanitariumMap.ramps) {
+        for (ramp in mapDef.ramps) {
             appendRampVertices(grouped.getValue(ramp.material), ramp)
         }
 
-        mapMeshes.clear()
         for ((mat, list) in grouped) {
             if (list.isEmpty()) continue
             val arr = list.toFloatArray()
             val vbo = uploadVbo(arr)
             mapMeshes[mat] = StaticMesh(vbo, arr.size / 8)
         }
+        builtMapId = mapDef.id
     }
 
     private fun createUnitCubeMesh(): StaticMesh {
@@ -1137,6 +1209,7 @@ class SanitariumRenderer(
             uniform vec4 uColor;
             uniform vec3 uCamPos;
             uniform int uFogEnabled;
+            uniform vec3 uFogColor;
             uniform vec3 uMuzzlePos;
             uniform float uMuzzleStrength;
             uniform int uUnlit;
@@ -1160,8 +1233,8 @@ class SanitariumRenderer(
                 vec3 camOrigin = (uIsViewmodel == 1) ? vec3(0.0, 0.0, 0.0) : uCamPos;
                 vec3 viewDir = normalize(camOrigin - vWorldPos);
                 vec3 halfVec = normalize(sunDir + viewDir);
-                float spec = pow(max(dot(n, halfVec), 0.0), 32.0) * uSpecStrength;
-                float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * (uSpecStrength * 0.35);
+                float spec = pow(max(dot(n, halfVec), 0.0001), 32.0) * uSpecStrength;
+                float rim = pow(max(1.0 - max(dot(n, viewDir), 0.0), 0.0001), 3.0) * (uSpecStrength * 0.35);
 
                 // Hemisphere ambient (sunlit tactical sky + warm concrete bounce)
                 float hemi = n.y * 0.5 + 0.5;
@@ -1182,9 +1255,8 @@ class SanitariumRenderer(
 
                 if (uFogEnabled == 1 && uIsViewmodel == 0) {
                     float dist = length(uCamPos - vWorldPos);
-                    float fogFactor = clamp((dist - 20.0) / 68.0, 0.0, 0.62);
-                    vec3 fogColor = vec3(0.46, 0.54, 0.64);
-                    lit = mix(lit, fogColor, fogFactor);
+                    float fogFactor = clamp((dist - 22.0) / 72.0, 0.0, 0.64);
+                    lit = mix(lit, uFogColor, fogFactor);
                 }
 
                 // Subtle filmic tone-mapping

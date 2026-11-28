@@ -278,6 +278,130 @@ enum class CameraPerspective(val label: String) {
     THIRD_PERSON("3RD PERSON")
 }
 
+enum class GameMapId(
+    val displayName: String,
+    val subtitle: String,
+    val modeTag: String,
+    val arenaHalf: Float,
+    val skyRgb: Triple<Float, Float, Float>,
+    val accent: Color
+) {
+    SANITARIUM(
+        displayName = "SANITARIUM",
+        subtitle = "2-Floor Asylum • Atrium & Courtyard",
+        modeTag = "TACTICAL MIXED",
+        arenaHalf = 31.5f,
+        skyRgb = Triple(0.46f, 0.54f, 0.64f),
+        accent = VanguardBlue
+    ),
+    SHIPMENT(
+        displayName = "SHIPMENT 1944",
+        subtitle = "Dockyard Cargo Containers • Rapid CQB",
+        modeTag = "FAST CLOSE-RANGE",
+        arenaHalf = 22.5f,
+        skyRgb = Triple(0.54f, 0.63f, 0.72f),
+        accent = EmberOrange
+    ),
+    NUKETOWN(
+        displayName = "NUKETOWN",
+        subtitle = "Twin Desert Houses • Balconies & Bus",
+        modeTag = "CLASSIC 5V5",
+        arenaHalf = 29.5f,
+        skyRgb = Triple(0.46f, 0.68f, 0.90f),
+        accent = MythicGold
+    ),
+    FIRING_RANGE(
+        displayName = "FIRING RANGE",
+        subtitle = "Watchtower • Shoot-House & Bunkers",
+        modeTag = "SNIPER & BREACH",
+        arenaHalf = 31.5f,
+        skyRgb = Triple(0.68f, 0.58f, 0.46f),
+        accent = TacticalGreen
+    ),
+    CROSSFIRE(
+        displayName = "CROSSFIRE",
+        subtitle = "War-Torn Street • Sniper Alley & Shops",
+        modeTag = "URBAN WARZONE",
+        arenaHalf = 33.5f,
+        skyRgb = Triple(0.58f, 0.53f, 0.46f),
+        accent = CrimsonFire
+    )
+}
+
+enum class OperatorSkin(
+    val opName: String,
+    val title: String,
+    val armorRgb: Triple<Float, Float, Float>,
+    val accentRgb: Triple<Float, Float, Float>,
+    val glowRgb: Triple<Float, Float, Float>,
+    val helmetStyle: Int, // 0=Tactical/NVG, 1=Valkyrie Winged Visor, 2=Crown/Horns, 3=Cyber Fin
+    val uiAccent: Color
+) {
+    GHOST_ETERNAL(
+        opName = "GHOST",
+        title = "Eternal Flame",
+        armorRgb = Triple(0.11f, 0.14f, 0.22f),
+        accentRgb = Triple(0.12f, 0.64f, 0.96f),
+        glowRgb = Triple(0.24f, 0.88f, 1.0f),
+        helmetStyle = 0,
+        uiAccent = VanguardBlue
+    ),
+    SIREN_VALKYRIE(
+        opName = "SIREN",
+        title = "Crimson Valkyrie",
+        armorRgb = Triple(0.64f, 0.09f, 0.13f),
+        accentRgb = Triple(0.90f, 0.78f, 0.58f),
+        glowRgb = Triple(1.0f, 0.22f, 0.30f),
+        helmetStyle = 1,
+        uiAccent = CrimsonFire
+    ),
+    LAZARUS_INFERNO(
+        opName = "LAZARUS",
+        title = "Mythic Inferno",
+        armorRgb = Triple(0.14f, 0.09f, 0.10f),
+        accentRgb = Triple(0.88f, 0.22f, 0.10f),
+        glowRgb = Triple(1.0f, 0.44f, 0.12f),
+        helmetStyle = 2,
+        uiAccent = EmberOrange
+    ),
+    SPECTRE_CYBER(
+        opName = "SPECTRE",
+        title = "Cyber Violet",
+        armorRgb = Triple(0.16f, 0.12f, 0.24f),
+        accentRgb = Triple(0.62f, 0.26f, 0.95f),
+        glowRgb = Triple(0.76f, 0.38f, 1.0f),
+        helmetStyle = 3,
+        uiAccent = Color(0xFFA855F7)
+    ),
+    TEMPLAR_KNIGHT(
+        opName = "TEMPLAR",
+        title = "Shadow Knight",
+        armorRgb = Triple(0.09f, 0.09f, 0.11f),
+        accentRgb = Triple(0.94f, 0.76f, 0.24f),
+        glowRgb = Triple(1.0f, 0.82f, 0.30f),
+        helmetStyle = 2,
+        uiAccent = MythicGold
+    ),
+    RONIN_JADE(
+        opName = "RONIN",
+        title = "Jade Phantom",
+        armorRgb = Triple(0.08f, 0.22f, 0.18f),
+        accentRgb = Triple(0.18f, 0.84f, 0.56f),
+        glowRgb = Triple(0.24f, 0.98f, 0.74f),
+        helmetStyle = 2,
+        uiAccent = TacticalGreen
+    ),
+    SPEC_OPS_VANGUARD(
+        opName = "SPEC OPS-1",
+        title = "Urban Vanguard",
+        armorRgb = Triple(0.24f, 0.25f, 0.22f),
+        accentRgb = Triple(0.38f, 0.42f, 0.36f),
+        glowRgb = Triple(0.22f, 0.86f, 0.96f),
+        helmetStyle = 0,
+        uiAccent = Color(0xFF94A3B8)
+    )
+}
+
 enum class GyroMode(val label: String) {
     OFF("Off"),
     ADS_ONLY("ADS Only"),
@@ -341,6 +465,8 @@ data class GameSettings(
     val leftFireEnabled: Boolean = false,
     val sniperSkin: WeaponSkin = WeaponSkin.SNIPER_LOTUS_FLAMES,
     val shotgunSkin: WeaponSkin = WeaponSkin.SHOTGUN_GLORIOUS_BLAZE,
+    val operatorSkin: OperatorSkin = OperatorSkin.GHOST_ETERNAL,
+    val selectedMap: GameMapId = GameMapId.CROSSFIRE,
     val hudLayout: Map<HudButtonId, HudButtonConfig> = defaultHudLayout()
 ) {
     fun skinFor(weapon: WeaponType): WeaponSkin =
@@ -381,7 +507,8 @@ data class CombatantSnapshot(
     val headshots: Int,
     val walkPhase: Float,
     val muzzleFlashTimer: Float,
-    val isAds: Boolean
+    val isAds: Boolean,
+    val operatorSkin: OperatorSkin = OperatorSkin.SPEC_OPS_VANGUARD
 )
 
 data class TracerSnapshot(
@@ -454,6 +581,7 @@ data class HudState(
     val killBannerAlpha: Float = 0f,
     val isInspecting: Boolean = false,
     val cameraPerspective: CameraPerspective = CameraPerspective.FIRST_PERSON,
+    val mapId: GameMapId = GameMapId.CROSSFIRE,
     val killFeed: List<KillFeedEntry> = emptyList(),
     val scoreboard: List<CombatantSnapshot> = emptyList(),
     val minimapEntities: List<CombatantSnapshot> = emptyList(),

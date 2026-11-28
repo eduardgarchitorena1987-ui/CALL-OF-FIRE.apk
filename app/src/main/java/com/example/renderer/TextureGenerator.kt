@@ -325,6 +325,94 @@ object TextureGenerator {
                     }
                 }
             }
+
+            MapMaterial.CONTAINER_BLUE -> {
+                canvas.drawColor(Color.rgb(34, 72, 118))
+                for (x in 0 until size step 16) {
+                    paint.color = Color.argb(110, 18, 42, 74)
+                    canvas.drawRect(x.toFloat(), 0f, x + 6f, size.toFloat(), paint)
+                    paint.color = Color.argb(55, 86, 138, 196)
+                    canvas.drawRect(x + 6f, 0f, x + 10f, size.toFloat(), paint)
+                }
+                for (i in 0 until 90) {
+                    paint.color = Color.argb(42, 128, 72, 42)
+                    canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 10f + 2f, paint)
+                }
+                paint.color = Color.argb(180, 224, 232, 240)
+                canvas.drawRect(26f, 44f, 112f, 64f, paint)
+            }
+
+            MapMaterial.CONTAINER_RED -> {
+                canvas.drawColor(Color.rgb(142, 42, 36))
+                for (x in 0 until size step 16) {
+                    paint.color = Color.argb(110, 88, 22, 18)
+                    canvas.drawRect(x.toFloat(), 0f, x + 6f, size.toFloat(), paint)
+                    paint.color = Color.argb(55, 196, 86, 72)
+                    canvas.drawRect(x + 6f, 0f, x + 10f, size.toFloat(), paint)
+                }
+                for (i in 0 until 95) {
+                    paint.color = Color.argb(46, 98, 52, 28)
+                    canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 11f + 2f, paint)
+                }
+                paint.color = Color.argb(185, 240, 224, 190)
+                canvas.drawRect(136f, 44f, 224f, 64f, paint)
+            }
+
+            MapMaterial.BRICK_WALL -> {
+                canvas.drawColor(Color.rgb(138, 86, 68))
+                val rowH = 24
+                val brickW = 48
+                for (y in 0 until size step rowH) {
+                    val shift = if ((y / rowH) % 2 == 0) 0 else brickW / 2
+                    for (x in -brickW until size step brickW) {
+                        val shade = rng.nextInt(-18, 18)
+                        paint.color = Color.rgb(
+                            (138 + shade).coerceIn(85, 185),
+                            (84 + shade / 2).coerceIn(52, 125),
+                            (66 + shade / 2).coerceIn(40, 102)
+                        )
+                        canvas.drawRect((x + shift + 2).toFloat(), (y + 2).toFloat(), (x + shift + brickW - 2).toFloat(), (y + rowH - 2).toFloat(), paint)
+                    }
+                    paint.color = Color.argb(135, 168, 162, 152)
+                    paint.strokeWidth = 2.5f
+                    canvas.drawLine(0f, y.toFloat(), size.toFloat(), y.toFloat(), paint)
+                }
+            }
+
+            MapMaterial.DESERT_SAND -> {
+                canvas.drawColor(Color.rgb(184, 156, 114))
+                for (i in 0 until 1400) {
+                    val delta = rng.nextInt(-22, 22)
+                    paint.color = Color.rgb(
+                        (184 + delta).coerceIn(130, 222),
+                        (156 + delta).coerceIn(110, 194),
+                        (114 + delta).coerceIn(82, 152)
+                    )
+                    canvas.drawRect(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * size + 3f, rng.nextFloat() * size + 2f, paint)
+                }
+                for (y in 12 until size step 28) {
+                    paint.color = Color.argb(36, 138, 110, 74)
+                    paint.strokeWidth = 4f
+                    canvas.drawLine(0f, y.toFloat(), size.toFloat(), y + (rng.nextFloat() - 0.5f) * 10f, paint)
+                }
+            }
+
+            MapMaterial.SCHOOL_BUS -> {
+                canvas.drawColor(Color.rgb(204, 148, 34))
+                // Dark weathered lower trim + shattered dark window band + black safety stripe
+                paint.color = Color.rgb(34, 38, 44)
+                canvas.drawRect(0f, 38f, size.toFloat(), 112f, paint)
+                paint.color = Color.rgb(22, 24, 28)
+                canvas.drawRect(0f, 132f, size.toFloat(), 150f, paint)
+                for (x in 16 until size step 64) {
+                    paint.color = Color.rgb(188, 136, 30)
+                    canvas.drawRect(x.toFloat(), 44f, x + 10f, 108f, paint)
+                }
+                for (i in 0 until 85) {
+                    paint.color = Color.argb(46, 108, 64, 28)
+                    canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 12f + 3f, paint)
+                }
+            }
         }
         return bmp
     }

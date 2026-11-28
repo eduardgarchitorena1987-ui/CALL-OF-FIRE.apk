@@ -1,16 +1,19 @@
 package com.example.engine
 
 import com.example.audio.TacticalAudioEngine
-import com.example.map.SanitariumMap
+import com.example.map.MapDefinition
+import com.example.map.TacticalMaps
 import com.example.model.BotDifficulty
 import com.example.model.CameraPerspective
 import com.example.model.CombatantSnapshot
+import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.HudState
 import com.example.model.KillEffectSnapshot
 import com.example.model.KillFeedEntry
 import com.example.model.LobbySlot
 import com.example.model.MatchMode
+import com.example.model.OperatorSkin
 import com.example.model.ParticleSnapshot
 import com.example.model.Stance
 import com.example.model.Team
@@ -101,6 +104,7 @@ class GameEngine(
         var headshots = 0
         var killStreak = 0
         var lastAttackerId = -1
+        var operatorSkin: OperatorSkin = OperatorSkin.SPEC_OPS_VANGUARD
 
         // AI state
         var targetWaypoint = 0
@@ -122,6 +126,7 @@ class GameEngine(
 
     private var localPlayerId = 0
     private var matchMode = MatchMode.OFFLINE_BOTS
+    private var activeMap: MapDefinition = TacticalMaps.get(GameMapId.CROSSFIRE)
     private var botDifficulty = BotDifficulty.NORMAL
     private var scoreLimit = 40
     private var matchTimeRemaining = 300f
@@ -153,23 +158,39 @@ class GameEngine(
     private val input = InputFrame()
 
     init {
-        startOfflineMatch(BotDifficulty.NORMAL, WeaponType.SNIPER, Team.BLUE, 40)
+        startOfflineMatch(BotDifficulty.NORMAL, WeaponType.SNIPER, Team.BLUE, 40, settings.selectedMap)
     }
 
     fun startOfflineMatch(
         difficulty: BotDifficulty,
         playerWeapon: WeaponType,
         playerTeam: Team,
-        targetScore: Int = 40
+        targetScore: Int = 40,
+        mapId: GameMapId = settings.selectedMap
     ) {
         synchronized(lock) {
             matchMode = MatchMode.OFFLINE_BOTS
+            activeMap = TacticalMaps.get(mapId)
             botDifficulty = difficulty
             scoreLimit = targetScore
             resetWorldState()
 
-            val blueNames = listOf("VANGUARD-1", "SOAP-02", "VIPER-03", "VALKYRIE", "REAPER-04")
-            val redNames = listOf("PHANTOM-1", "SPECTRE", "JACKAL", "RONIN", "WRAITH")
+            val blueNames = listOf("VANGUARD-1", "SOAP-02", "VIPER-03", "VALKYRIE", "TEMPLAR-04")
+            val blueOps = listOf(
+                OperatorSkin.GHOST_ETERNAL,
+                OperatorSkin.SPEC_OPS_VANGUARD,
+                OperatorSkin.SPECTRE_CYBER,
+                OperatorSkin.SIREN_VALKYRIE,
+                OperatorSkin.TEMPLAR_KNIGHT
+            )
+            val redNames = listOf("PHANTOM-1", "SPECTRE", "LAZARUS", "RONIN", "VALKYRIE-X")
+            val redOps = listOf(
+                OperatorSkin.SPEC_OPS_VANGUARD,
+                OperatorSkin.SPECTRE_CYBER,
+                OperatorSkin.LAZARUS_INFERNO,
+                OperatorSkin.RONIN_JADE,
+                OperatorSkin.SIREN_VALKYRIE
+            )
 
             var idCounter = 0
             // 5 Blue
@@ -181,7 +202,9 @@ class GameEngine(
                     team = Team.BLUE,
                     isBot = !isLocal,
                     isLocalPlayer = isLocal
-                )
+                ).apply {
+                    operatorSkin = if (isLocal) settings.operatorSkin else blueOps[i]
+                }
                 val w = if (isLocal) playerWeapon else if (i % 2 == 0) WeaponType.SNIPER else WeaponType.SHOTGUN
                 configureCombatantWeapon(c, w)
                 spawnCombatant(c, i)
@@ -197,7 +220,9 @@ class GameEngine(
                     team = Team.RED,
                     isBot = !isLocal,
                     isLocalPlayer = isLocal
-                )
+                ).apply {
+                    operatorSkin = if (isLocal) settings.operatorSkin else redOps[i]
+                }
                 val w = if (isLocal) playerWeapon else if (i % 2 == 0) WeaponType.SNIPER else WeaponType.SHOTGUN
                 configureCombatantWeapon(c, w)
                 spawnCombatant(c, i)
@@ -212,10 +237,12 @@ class GameEngine(
         slots: List<LobbySlot>,
         localSlotIndex: Int,
         difficulty: BotDifficulty,
-        targetScore: Int = 40
+        targetScore: Int = 40,
+        mapId: GameMapId = settings.selectedMap
     ) {
         synchronized(lock) {
             matchMode = mode
+            activeMap = TacticalMaps.get(mapId)
             botDifficulty = difficulty
             scoreLimit = targetScore
             resetWorldState()
@@ -231,7 +258,9 @@ class GameEngine(
                     isBot = !slot.isHuman,
                     isLocalPlayer = isLocal,
                     clientId = slot.clientId
-                )
+                ).apply {
+                    operatorSkin = if (isLocal) settings.operatorSkin else OperatorSkin.entries[idx.mod(OperatorSkin.entries.size)]
+                }
                 configureCombatantWeapon(c, slot.weapon)
                 val spawnOrdinal = if (slot.team == Team.BLUE) blueIdxCounter[0]++ else redIdxCounter[0]++
                 spawnCombatant(c, spawnOrdinal)
@@ -266,15 +295,15 @@ class GameEngine(
     }
 
     private fun spawnCombatant(c: Combatant, ordinal: Int) {
-        val spawns = if (c.team == Team.BLUE) SanitariumMap.blueSpawns else SanitariumMap.redSpawns
+        val spawns = if (c.team == Team.BLUE) activeMap.blueSpawns else activeMap.redSpawns
         val sp = spawns[ordinal.mod(spawns.size)]
-        c.x = sp.x + (rng.nextFloat() - 0.5f) * 0.8f
+        c.x = sp.x + (rng.nextFloat() - 0.5f) * 0.6f
         c.y = sp.y
-        c.z = sp.z + (rng.nextFloat() - 0.5f) * 0.8f
+        c.z = sp.z + (rng.nextFloat() - 0.5f) * 0.6f
         c.vx = 0f
         c.vy = 0f
         c.vz = 0f
-        c.yawDeg = if (c.team == Team.BLUE) 0f else 180f // Blue faces +Z (South Courtyard), Red faces -Z (Sanitarium)
+        c.yawDeg = if (c.team == Team.BLUE) 0f else 180f
         c.pitchDeg = 0f
         c.hp = c.maxHp
         c.alive = true
@@ -288,7 +317,7 @@ class GameEngine(
         c.reloadTimer = 0f
         c.ammoInMag = c.activeWeapon.magSize
         c.reserveAmmo = c.activeWeapon.reserveAmmo
-        c.targetWaypoint = rng.nextInt(SanitariumMap.waypoints.size)
+        c.targetWaypoint = rng.nextInt(activeMap.waypoints.size)
         c.aiReactionTimer = botDifficulty.reactionDelaySec
     }
 
@@ -545,7 +574,7 @@ class GameEngine(
         val normWishX = if (wishLen > 1e-4f) wishDirX / wishLen else fwdX
         val normWishZ = if (wishLen > 1e-4f) wishDirZ / wishLen else fwdZ
 
-        val floorY = SanitariumMap.supportFloorAt(p.x, p.z, p.y)
+        val floorY = activeMap.supportFloorAt(p.x, p.z, p.y)
         val onGround = p.y <= floorY + 0.08f && p.vy <= 0.1f
 
         if (input.slideRequested) {
@@ -598,7 +627,7 @@ class GameEngine(
         // Gravity & vertical move
         p.vy -= 15.8f * dt
         p.y += p.vy * dt
-        val nextFloor = SanitariumMap.supportFloorAt(p.x, p.z, p.y)
+        val nextFloor = activeMap.supportFloorAt(p.x, p.z, p.y)
         if (p.y <= nextFloor) {
             p.y = nextFloor
             p.vy = 0f
@@ -617,7 +646,7 @@ class GameEngine(
 
         val nextX = p.x + p.vx * dt
         val nextZ = p.z + p.vz * dt
-        val (rx, rz) = SanitariumMap.resolveHorizontal(nextX, p.y, nextZ, 0.42f, p.stance.hitboxHeight)
+        val (rx, rz) = activeMap.resolveHorizontal(nextX, p.y, nextZ, 0.42f, p.stance.hitboxHeight)
         p.x = rx
         p.z = rz
 
@@ -691,7 +720,7 @@ class GameEngine(
 
         var aimDir = if (useTppCrosshair) {
             val camPos = computeTppCameraPos(shooter, bobY = 0f)
-            val wallHit = SanitariumMap.raycast(camPos, camDir, w.maxRange)
+            val wallHit = activeMap.raycast(camPos, camDir, w.maxRange)
             val wallDist = wallHit?.distance ?: w.maxRange
             val enemyHit = raycastCombatants(shooter, camPos, camDir, wallDist)
             val targetPoint = when {
@@ -739,7 +768,7 @@ class GameEngine(
 
         for (pellet in 0 until w.pellets) {
             val dir = perturbDirection(aimDir, spread)
-            val wallHit = SanitariumMap.raycast(origin, dir, w.maxRange)
+            val wallHit = activeMap.raycast(origin, dir, w.maxRange)
             val wallDist = wallHit?.distance ?: w.maxRange
 
             val playerHit = raycastCombatants(shooter, origin, dir, wallDist)
@@ -797,7 +826,7 @@ class GameEngine(
             if (dist < 0.5f || dist > maxRange) continue
             val toTarget = diff * (1f / dist)
             val dot = toTarget.x * dir.x + toTarget.y * dir.y + toTarget.z * dir.z
-            if (dot > bestScore && SanitariumMap.hasLineOfSight(origin, chest)) {
+            if (dot > bestScore && activeMap.hasLineOfSight(origin, chest)) {
                 bestScore = dot
                 bestDir = toTarget
             }
@@ -814,7 +843,7 @@ class GameEngine(
             val spread = if (weapon == WeaponType.SHOTGUN) weapon.adsSpreadRad else 0.002f
             for (pellet in 0 until weapon.pellets) {
                 val dir = perturbDirection(baseDir, spread)
-                val wallHit = SanitariumMap.raycast(origin, dir, weapon.maxRange)
+                val wallHit = activeMap.raycast(origin, dir, weapon.maxRange)
                 val wallDist = wallHit?.distance ?: weapon.maxRange
                 val playerHit = raycastCombatants(shooter, origin, dir, wallDist)
                 if (playerHit != null) {
@@ -1007,13 +1036,13 @@ class GameEngine(
             if (!other.alive || other.team == bot.team) continue
             val otherEye = Vec3(other.x, other.y + other.eyeHeight * 0.85f, other.z)
             val d = (otherEye - eye).length()
-            if (d < bestEnemyDist && SanitariumMap.hasLineOfSight(eye, otherEye)) {
+            if (d < bestEnemyDist && activeMap.hasLineOfSight(eye, otherEye)) {
                 bestEnemyDist = d
                 bestEnemy = other
             }
         }
 
-        val floorY = SanitariumMap.supportFloorAt(bot.x, bot.z, bot.y)
+        val floorY = activeMap.supportFloorAt(bot.x, bot.z, bot.y)
         val onGround = bot.y <= floorY + 0.08f && bot.vy <= 0.1f
 
         if (bestEnemy != null) {
@@ -1074,12 +1103,12 @@ class GameEngine(
         } else {
             bot.aiSightTargetId = -1
             bot.aiReactionTimer = botDifficulty.reactionDelaySec
-            val wp = SanitariumMap.waypoints[bot.targetWaypoint]
+            val wp = activeMap.waypoints[bot.targetWaypoint.mod(activeMap.waypoints.size)]
             val dx = wp.x - bot.x
             val dz = wp.z - bot.z
             val dist = sqrt(dx * dx + dz * dz)
             if (dist < 1.8f) {
-                bot.targetWaypoint = rng.nextInt(SanitariumMap.waypoints.size)
+                bot.targetWaypoint = rng.nextInt(activeMap.waypoints.size)
             } else {
                 val targetYaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
                 bot.yawDeg = approachAngle(bot.yawDeg, targetYaw, 260f * dt)
@@ -1091,7 +1120,7 @@ class GameEngine(
         // Gravity & collision
         bot.vy -= 15.8f * dt
         bot.y += bot.vy * dt
-        val nextFloor = SanitariumMap.supportFloorAt(bot.x, bot.z, bot.y)
+        val nextFloor = activeMap.supportFloorAt(bot.x, bot.z, bot.y)
         if (bot.y <= nextFloor) {
             bot.y = nextFloor
             bot.vy = 0f
@@ -1105,11 +1134,11 @@ class GameEngine(
 
         val prevX = bot.x
         val prevZ = bot.z
-        val (rx, rz) = SanitariumMap.resolveHorizontal(bot.x + bot.vx * dt, bot.y, bot.z + bot.vz * dt, 0.42f, bot.stance.hitboxHeight)
+        val (rx, rz) = activeMap.resolveHorizontal(bot.x + bot.vx * dt, bot.y, bot.z + bot.vz * dt, 0.42f, bot.stance.hitboxHeight)
         bot.x = rx
         bot.z = rz
         if (bestEnemy == null && abs(rx - prevX) + abs(rz - prevZ) < 0.01f) {
-            bot.targetWaypoint = rng.nextInt(SanitariumMap.waypoints.size)
+            bot.targetWaypoint = rng.nextInt(activeMap.waypoints.size)
         }
         val spd = sqrt(bot.vx * bot.vx + bot.vz * bot.vz)
         if (spd > 0.5f) bot.walkPhase += dt * spd * 1.4f
@@ -1167,7 +1196,7 @@ class GameEngine(
 
         for (pellet in 0 until w.pellets) {
             val dir = perturbDirection(idealDir, totalSpread)
-            val wallHit = SanitariumMap.raycast(origin, dir, w.maxRange)
+            val wallHit = activeMap.raycast(origin, dir, w.maxRange)
             val wallDist = wallHit?.distance ?: w.maxRange
             val playerHit = raycastCombatants(bot, origin, dir, wallDist)
             if (playerHit != null) {
@@ -1193,7 +1222,7 @@ class GameEngine(
             !(local.activeWeapon == WeaponType.SNIPER && local.adsBlend > 0.72f)
         val origin = if (useTpp) computeTppCameraPos(local, bobY = 0f) else Vec3(local.x, local.y + local.eyeHeight, local.z)
         val dir = directionFromAngles(local.yawDeg, local.pitchDeg)
-        val wallHit = SanitariumMap.raycast(origin, dir, 75f)
+        val wallHit = activeMap.raycast(origin, dir, 75f)
         val wallDist = wallHit?.distance ?: 75f
         return raycastCombatants(local, origin, dir, wallDist) != null
     }
@@ -1249,15 +1278,12 @@ class GameEngine(
     }
 
     private fun updateEffects(dt: Float) {
-        val tIt = tracers.iterator()
+        val tIt = tracers.listIterator()
         while (tIt.hasNext()) {
             val t = tIt.next()
             val next = t.life - dt
             if (next <= 0f) tIt.remove()
-            else {
-                val idx = tracers.indexOf(t)
-                if (idx >= 0) tracers[idx] = t.copy(life = next)
-            }
+            else tIt.set(t.copy(life = next))
         }
         val pIt = particles.listIterator()
         while (pIt.hasNext()) {
@@ -1296,7 +1322,7 @@ class GameEngine(
         val dist = delta.length()
         if (dist < 0.05f) return anchor
         val rayDir = delta * (1f / dist)
-        val wallHit = SanitariumMap.raycast(anchor, rayDir, dist + 0.18f)
+        val wallHit = activeMap.raycast(anchor, rayDir, dist + 0.18f)
         return if (wallHit != null) {
             anchor + rayDir * max(0.35f, wallHit.distance - 0.22f)
         } else {
@@ -1305,6 +1331,7 @@ class GameEngine(
     }
 
     data class RenderFrame(
+        val mapId: GameMapId,
         val cameraPos: Vec3,
         val cameraYawDeg: Float,
         val cameraPitchDeg: Float,
@@ -1330,7 +1357,10 @@ class GameEngine(
     fun captureRenderFrame(): RenderFrame {
         synchronized(lock) {
             val local = combatants.getOrNull(localPlayerId) ?: combatants.first()
-            val baseFov = settings.fovDegrees
+            val horizSpeed = sqrt(local.vx * local.vx + local.vz * local.vz)
+            val speedFovBoost = ((horizSpeed - 5.4f).coerceAtLeast(0f) / 6f) * 4.5f +
+                (if (local.stance == Stance.SLIDING) 3.5f else 0f)
+            val baseFov = settings.fovDegrees + speedFovBoost * (1f - local.adsBlend)
             val targetFov = local.activeWeapon.adsFovDeg
             val fov = baseFov + (targetFov - baseFov) * local.adsBlend
             val swayYaw = if (local.isAds && local.activeWeapon == WeaponType.SNIPER) sin(breathPhase) * 0.22f else 0f
@@ -1371,10 +1401,12 @@ class GameEngine(
                     headshots = c.headshots,
                     walkPhase = c.walkPhase,
                     muzzleFlashTimer = c.muzzleFlashTimer,
-                    isAds = c.isAds
+                    isAds = c.isAds,
+                    operatorSkin = if (c.isLocalPlayer) settings.operatorSkin else c.operatorSkin
                 )
             }
             return RenderFrame(
+                mapId = activeMap.id,
                 cameraPos = camPos,
                 cameraYawDeg = local.yawDeg + local.recoilYawOffset + swayYaw,
                 cameraPitchDeg = (local.pitchDeg + local.recoilPitchOffset + swayPitch).coerceIn(-85f, 85f),
@@ -1425,7 +1457,8 @@ class GameEngine(
                     headshots = c.headshots,
                     walkPhase = c.walkPhase,
                     muzzleFlashTimer = c.muzzleFlashTimer,
-                    isAds = c.isAds
+                    isAds = c.isAds,
+                    operatorSkin = if (c.isLocalPlayer) settings.operatorSkin else c.operatorSkin
                 )
             }
             if (local == null) return HudState()
@@ -1467,6 +1500,7 @@ class GameEngine(
                 killBannerAlpha = (killBannerTimer / 1.65f).coerceIn(0f, 1f),
                 isInspecting = inspectTimer > 0f,
                 cameraPerspective = settings.cameraPerspective,
+                mapId = activeMap.id,
                 killFeed = killFeed.toList(),
                 scoreboard = snaps.sortedByDescending { it.kills * 100 - it.deaths },
                 minimapEntities = snaps.filter { it.alive },

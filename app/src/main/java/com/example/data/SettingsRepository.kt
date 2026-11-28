@@ -10,11 +10,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.CameraPerspective
+import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.GraphicsQuality
 import com.example.model.GyroMode
 import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
+import com.example.model.OperatorSkin
 import com.example.model.WeaponSkin
 import com.example.model.defaultHudLayout
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +55,8 @@ class SettingsRepository(private val context: Context) {
         val LEFT_FIRE = booleanPreferencesKey("left_fire")
         val SNIPER_SKIN = stringPreferencesKey("sniper_skin")
         val SHOTGUN_SKIN = stringPreferencesKey("shotgun_skin")
+        val OPERATOR_SKIN = stringPreferencesKey("operator_skin")
+        val SELECTED_MAP = stringPreferencesKey("selected_map")
 
         fun hudX(id: HudButtonId) = floatPreferencesKey("hud_${id.name}_x")
         fun hudY(id: HudButtonId) = floatPreferencesKey("hud_${id.name}_y")
@@ -103,6 +107,10 @@ class SettingsRepository(private val context: Context) {
                 ?: WeaponSkin.SNIPER_LOTUS_FLAMES,
             shotgunSkin = prefs[Keys.SHOTGUN_SKIN]?.let { runCatching { WeaponSkin.valueOf(it) }.getOrNull() }
                 ?: WeaponSkin.SHOTGUN_GLORIOUS_BLAZE,
+            operatorSkin = prefs[Keys.OPERATOR_SKIN]?.let { runCatching { OperatorSkin.valueOf(it) }.getOrNull() }
+                ?: OperatorSkin.GHOST_ETERNAL,
+            selectedMap = prefs[Keys.SELECTED_MAP]?.let { runCatching { GameMapId.valueOf(it) }.getOrNull() }
+                ?: GameMapId.CROSSFIRE,
             hudLayout = hud
         )
     }
@@ -135,6 +143,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LEFT_FIRE] = settings.leftFireEnabled
             prefs[Keys.SNIPER_SKIN] = settings.sniperSkin.name
             prefs[Keys.SHOTGUN_SKIN] = settings.shotgunSkin.name
+            prefs[Keys.OPERATOR_SKIN] = settings.operatorSkin.name
+            prefs[Keys.SELECTED_MAP] = settings.selectedMap.name
             settings.hudLayout.forEach { (id, cfg) ->
                 prefs[Keys.hudX(id)] = cfg.xFraction
                 prefs[Keys.hudY(id)] = cfg.yFraction
