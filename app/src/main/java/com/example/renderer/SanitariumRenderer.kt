@@ -1,0 +1,930 @@
+package com.example.renderer
+
+import android.content.Context
+import android.opengl.GLES30
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import com.example.engine.GameEngine
+import com.example.engine.GyroController
+import com.example.map.MapBox
+import com.example.map.MapMaterial
+import com.example.map.MapRamp
+import com.example.map.SanitariumMap
+import com.example.model.CombatantSnapshot
+import com.example.model.GameSettings
+import com.example.model.Stance
+import com.example.model.Team
+import com.example.model.Vec3
+import com.example.model.WeaponSkin
+import com.example.model.WeaponType
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+class SanitariumRenderer(
+    private val context: Context,
+    private val gameEngine: GameEngine,
+    private val gyroController: GyroController,
+    private val onFpsMeasured: (fps: Int, frameMs: Float) -> Unit
+) : GLSurfaceView.Renderer {
+
+    private var program = 0
+    private var uMvpLoc = 0
+    private var uModelLoc = 0
+    private var uColorLoc = 0
+    private var uTexLoc = 0
+    private var uCamPosLoc = 0
+    private var uFogEnabledLoc = 0
+    private var uMuzzlePosLoc = 0
+    private var uMuzzleStrengthLoc = 0
+    private var uUnlitLoc = 0
+    private var uSpecStrengthLoc = 0
+    private var uIsViewmodelLoc = 0
+
+    private val projMatrix = FloatArray(16)
+    private val viewMatrix = FloatArray(16)
+    private val vpMatrix = FloatArray(16)
+    private val modelMatrix = FloatArray(16)
+    private val mvpMatrix = FloatArray(16)
+    private val vmProjMatrix = FloatArray(16)
+
+    private var surfaceWidth = 1280
+    private var surfaceHeight = 720
+
+    private lateinit var materialTextures: Map<MapMaterial, Int>
+    private var weaponSkinTextures: Map<WeaponSkin, Int> = emptyMap()
+    private var whiteTexture = 0
+    private var pulseTime = 0f
+
+    private class StaticMesh(val vboId: Int, val vertexCount: Int)
+    private val mapMeshes = HashMap<MapMaterial, StaticMesh>()
+    private lateinit var unitCubeMesh: StaticMesh
+    private lateinit var diamondCoreMesh: StaticMesh
+    private lateinit var bevelWedgeMesh: StaticMesh
+    private var dynamicLineVbo = 0
+    private var dynamicLineBuffer: FloatBuffer = allocateFloatBuffer(8 * 6)
+
+    // Timing & FPS tracking
+    private var lastFrameNs = System.nanoTime()
+    private var fpsAccumSec = 0f
+    private var fpsFrames = 0
+    private var smoothFrameMs = 16.6f
+
+    @Volatile
+    var isPaused: Boolean = false
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES30.glClearColor(0.08f, 0.10f, 0.13f, 1.0f)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+
+        program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        uMvpLoc = GLES30.glGetUniformLocation(program, "uMVP")
+        uModelLoc = GLES30.glGetUniformLocation(program, "uModel")
+        uColorLoc = GLES30.glGetUniformLocation(program, "uColor")
+        uTexLoc = GLES30.glGetUniformLocation(program, "uTex")
+        uCamPosLoc = GLES30.glGetUniformLocation(program, "uCamPos")
+        uFogEnabledLoc = GLES30.glGetUniformLocation(program, "uFogEnabled")
+        uMuzzlePosLoc = GLES30.glGetUniformLocation(program, "uMuzzlePos")
+        uMuzzleStrengthLoc = GLES30.glGetUniformLocation(program, "uMuzzleStrength")
+        uUnlitLoc = GLES30.glGetUniformLocation(program, "uUnlit")
+        uSpecStrengthLoc = GLES30.glGetUniformLocation(program, "uSpecStrength")
+        uIsViewmodelLoc = GLES30.glGetUniformLocation(program, "uIsViewmodel")
+
+        materialTextures = TextureGenerator.loadAllMaterialTextures()
+        weaponSkinTextures = TextureGenerator.loadAllWeaponSkinTextures()
+        whiteTexture = TextureGenerator.createWhiteTexture()
+
+        buildSanitariumStaticMeshes()
+        unitCubeMesh = createUnitCubeMesh()
+        diamondCoreMesh = createDiamondCoreMesh()
+        bevelWedgeMesh = createBevelWedgeMesh()
+
+        val vbos = IntArray(1)
+        GLES30.glGenBuffers(1, vbos, 0)
+        dynamicLineVbo = vbos[0]
+
+        lastFrameNs = System.nanoTime()
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        surfaceWidth = max(1, width)
+        surfaceHeight = max(1, height)
+        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        val nowNs = System.nanoTime()
+        val rawDt = ((nowNs - lastFrameNs) * 1e-9f).coerceIn(0.001f, 0.08f)
+        lastFrameNs = nowNs
+
+        val settings = gameEngine.settings
+        pulseTime += rawDt * 3.8f
+
+        // Frame limiter for Target FPS (30..165)
+        val clampedTargetFps = settings.targetFps.coerceIn(30, 165)
+        val targetFrameNs = 1_000_000_000L / clampedTargetFps
+
+        // FPS readout
+        smoothFrameMs = smoothFrameMs * 0.85f + (rawDt * 1000f) * 0.15f
+        fpsAccumSec += rawDt
+        fpsFrames++
+        if (fpsAccumSec >= 0.4f) {
+            val measuredFps = (fpsFrames / fpsAccumSec).toInt().coerceAtLeast(1)
+            onFpsMeasured(measuredFps, smoothFrameMs)
+            fpsAccumSec = 0f
+            fpsFrames = 0
+        }
+
+        if (!isPaused) {
+            // Poll Gyroscope delta if active
+            val preFrame = gameEngine.captureRenderFrame()
+            val gyroActive = when (settings.gyroMode) {
+                com.example.model.GyroMode.OFF -> false
+                com.example.model.GyroMode.ALWAYS_ON -> true
+                com.example.model.GyroMode.ADS_ONLY -> preFrame.adsBlend > 0.15f
+            }
+            val (gYaw, gPitch) = gyroController.consumeDeltaDegrees()
+            if (gyroActive) {
+                val sens = settings.gyroSensitivity * 1.4f
+                val pitchSign = if (settings.invertGyroY) -1f else 1f
+                gameEngine.addLookDelta(gYaw * sens, gPitch * sens * pitchSign)
+            }
+            gameEngine.step(rawDt)
+        }
+
+        val frame = gameEngine.captureRenderFrame()
+
+        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glUseProgram(program)
+
+        val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
+        Matrix.perspectiveM(projMatrix, 0, frame.fovDeg, aspect, 0.1f, 160f)
+
+        val yr = Math.toRadians(frame.cameraYawDeg.toDouble())
+        val pr = Math.toRadians(frame.cameraPitchDeg.toDouble())
+        val cp = cos(pr)
+        val lookX = frame.cameraPos.x + (sin(yr) * cp).toFloat()
+        val lookY = frame.cameraPos.y + sin(pr).toFloat()
+        val lookZ = frame.cameraPos.z + (cos(yr) * cp).toFloat()
+
+        val rollRad = Math.toRadians(frame.cameraRollDeg.toDouble())
+        val rightX = -cos(yr).toFloat()
+        val rightZ = sin(yr).toFloat()
+        val upX = (rightX * sin(rollRad)).toFloat()
+        val upY = cos(rollRad).toFloat()
+        val upZ = (rightZ * sin(rollRad)).toFloat()
+
+        Matrix.setLookAtM(
+            viewMatrix, 0,
+            frame.cameraPos.x, frame.cameraPos.y, frame.cameraPos.z,
+            lookX, lookY, lookZ,
+            upX, upY, upZ
+        )
+        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+
+        GLES30.glUniform3f(uCamPosLoc, frame.cameraPos.x, frame.cameraPos.y, frame.cameraPos.z)
+        GLES30.glUniform1i(uFogEnabledLoc, if (settings.graphicsQuality.fogEnabled) 1 else 0)
+
+        // Dynamic muzzle flash point light
+        val flashStrength = if (settings.graphicsQuality.dynamicLights && settings.dynamicShadows && frame.muzzleFlashTimer > 0f) {
+            (frame.muzzleFlashTimer / 0.085f).coerceIn(0f, 1f)
+        } else 0f
+        GLES30.glUniform3f(
+            uMuzzlePosLoc,
+            frame.cameraPos.x + (sin(yr) * 1.1).toFloat(),
+            frame.cameraPos.y - 0.1f,
+            frame.cameraPos.z + (cos(yr) * 1.1).toFloat()
+        )
+        GLES30.glUniform1f(uMuzzleStrengthLoc, flashStrength)
+
+        // 1. Draw Sanitarium World Geometry
+        Matrix.setIdentityM(modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uModelLoc, 1, false, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, vpMatrix, 0)
+        GLES30.glUniform4f(uColorLoc, 1f, 1f, 1f, 1f)
+        GLES30.glUniform1i(uUnlitLoc, 0)
+
+        GLES30.glUniform1i(uIsViewmodelLoc, 0)
+        GLES30.glUniform1f(uSpecStrengthLoc, 0.16f)
+
+        for ((mat, mesh) in mapMeshes) {
+            val texId = materialTextures[mat] ?: whiteTexture
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+            GLES30.glUniform1i(uTexLoc, 0)
+            drawStaticMesh(mesh)
+        }
+
+        // 1b. Sanitarium Eerie Emergency Hallway Beacons & Balcony Lamps
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
+        GLES30.glUniform1i(uUnlitLoc, 1)
+        val flicker = if ((sin(pulseTime * 2.7f) + sin(pulseTime * 6.3f)) > -0.6f) 1.0f else 0.25f
+        // Atrium & Ward Emergency Strips
+        drawBoxTransform(-8.5f, 6.85f, -13.5f, 1.4f, 0.12f, 0.35f, 0f, 0f, 0.55f, 0.85f, 1.0f, 0.9f)
+        drawBoxTransform(8.5f, 6.85f, -13.5f, 1.4f, 0.12f, 0.35f, 0f, 0f, 0.55f, 0.85f, 1.0f, 0.9f)
+        drawBoxTransform(-23.5f, 6.85f, -14.0f, 0.35f, 0.14f, 1.2f, 0f, 0f, 1.0f * flicker, 0.14f, 0.12f, 0.95f)
+        drawBoxTransform(23.5f, 6.85f, -14.0f, 0.35f, 0.14f, 1.2f, 0f, 0f, 1.0f * flicker, 0.14f, 0.12f, 0.95f)
+        drawBoxTransform(0f, 3.25f, -1.9f, 2.6f, 0.14f, 0.18f, 0f, 0f, 1.0f, 0.42f, 0.12f, 0.9f)
+        GLES30.glUniform1i(uUnlitLoc, 0)
+
+        // 2. Draw all other 9 Combatants
+        GLES30.glUniform1f(uSpecStrengthLoc, 0.45f)
+        for (c in frame.combatants) {
+            if (c.isLocalPlayer || !c.alive) continue
+            drawSoldier(c)
+        }
+
+        // 3. Draw Bullet Tracers & Particles
+        GLES30.glUniform1i(uUnlitLoc, 1)
+        val (trR, trG, trB) = frame.localSkin.glowRgb
+        for (t in frame.tracers) {
+            val alpha = (t.life / t.maxLife).coerceIn(0f, 1f)
+            if (t.isSniper) {
+                drawBeam(t.start, t.end, 0.036f, trR, trG, trB, alpha)
+            } else {
+                drawBeam(t.start, t.end, 0.022f, trR, trG, trB, alpha * 0.88f)
+            }
+        }
+        for (p in frame.particles) {
+            val alpha = (p.life / p.maxLife).coerceIn(0f, 1f)
+            drawBoxTransform(
+                p.pos.x, p.pos.y, p.pos.z,
+                p.size, p.size, p.size,
+                0f, 0f,
+                p.colorR, p.colorG, p.colorB, alpha
+            )
+        }
+
+        // 4. Draw First-Person Weapon Viewmodel (foreground pass, depth cleared, metallic specular & rim)
+        if (frame.isAlive && !(frame.localWeapon == WeaponType.SNIPER && frame.adsBlend > 0.72f)) {
+            GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+            GLES30.glUniform1i(uUnlitLoc, 0)
+            GLES30.glUniform1i(uIsViewmodelLoc, 1)
+            GLES30.glUniform1f(uSpecStrengthLoc, 1.15f)
+            Matrix.perspectiveM(vmProjMatrix, 0, settings.viewmodelFovDegrees.coerceIn(45f, 95f), aspect, 0.03f, 15f)
+            drawFirstPersonViewmodel(frame)
+            GLES30.glUniform1i(uIsViewmodelLoc, 0)
+        }
+
+        // Gentle sleep if rendering faster than Target FPS (unthrottled at 165 FPS)
+        val elapsedNs = System.nanoTime() - nowNs
+        val remainNs = targetFrameNs - elapsedNs
+        if (remainNs > 1_200_000L && clampedTargetFps < 165) {
+            runCatching {
+                Thread.sleep((remainNs / 1_000_000L) - 1L)
+            }
+        }
+    }
+
+    private fun drawSoldier(c: CombatantSnapshot) {
+        val isBlue = c.team == Team.BLUE
+        val primaryR = if (isBlue) 0.10f else 0.72f
+        val primaryG = if (isBlue) 0.56f else 0.14f
+        val primaryB = if (isBlue) 0.88f else 0.16f
+
+        val armorR = 0.14f
+        val armorG = 0.16f
+        val armorB = 0.20f
+
+        val heightScale = when (c.stance) {
+            Stance.SLIDING -> 0.55f
+            Stance.CROUCHING -> 0.72f
+            else -> 1.0f
+        }
+        val legSwing = sin(c.walkPhase) * 0.20f * heightScale
+
+        // Grounded tactical contact shadow under soldier
+        drawBoxTransform(
+            c.x, c.y + 0.02f, c.z,
+            0.78f, 0.02f, 0.78f, c.yawDeg, 0f,
+            0.03f, 0.04f, 0.05f, 0.55f
+        )
+
+        // Legs
+        val yr = Math.toRadians(c.yawDeg.toDouble()).toFloat()
+        val rx = -cos(yr) * 0.15f
+        val rz = sin(yr) * 0.15f
+        val fx = sin(yr)
+        val fz = cos(yr)
+
+        drawBoxTransform(
+            c.x - rx + fx * legSwing, c.y + 0.38f * heightScale, c.z - rz + fz * legSwing,
+            0.22f, 0.76f * heightScale, 0.24f, c.yawDeg, 0f,
+            armorR, armorG, armorB, 1f
+        )
+        drawBoxTransform(
+            c.x + rx - fx * legSwing, c.y + 0.38f * heightScale, c.z + rz - fz * legSwing,
+            0.22f, 0.76f * heightScale, 0.24f, c.yawDeg, 0f,
+            armorR, armorG, armorB, 1f
+        )
+
+        // Armored Torso
+        val torsoY = c.y + 1.05f * heightScale
+        drawBoxTransform(
+            c.x, torsoY, c.z,
+            0.52f, 0.68f * heightScale, 0.30f, c.yawDeg, 0f,
+            armorR, armorG, armorB, 1f
+        )
+        // Team Vest Plate
+        drawBoxTransform(
+            c.x, torsoY + 0.04f * heightScale, c.z,
+            0.55f, 0.34f * heightScale, 0.33f, c.yawDeg, 0f,
+            primaryR, primaryG, primaryB, 1f
+        )
+
+        // Helmet & Visor
+        val headY = c.y + (1.58f * heightScale)
+        drawBoxTransform(
+            c.x, headY, c.z,
+            0.34f, 0.34f, 0.34f, c.yawDeg, c.pitchDeg * 0.3f,
+            0.18f, 0.20f, 0.24f, 1f
+        )
+        // Glowing tactical visor
+        GLES30.glUniform1i(uUnlitLoc, 1)
+        drawBoxTransform(
+            c.x + fx * 0.17f, headY + 0.02f, c.z + fz * 0.17f,
+            0.26f, 0.10f, 0.06f, c.yawDeg, c.pitchDeg * 0.3f,
+            primaryR, primaryG, primaryB, 1f
+        )
+        GLES30.glUniform1i(uUnlitLoc, 0)
+
+        // Held Weapon (3rd person)
+        val gunLen = if (c.weapon == WeaponType.SNIPER) 1.15f else 0.78f
+        val gunX = c.x + fx * 0.45f - rx * 1.1f
+        val gunY = torsoY + 0.12f
+        val gunZ = c.z + fz * 0.45f - rz * 1.1f
+        drawBoxTransform(
+            gunX, gunY, gunZ,
+            0.09f, 0.12f, gunLen, c.yawDeg, -c.pitchDeg * 0.5f,
+            0.16f, 0.14f, 0.16f, 1f
+        )
+
+        // Muzzle flash star on enemy shot
+        if (c.muzzleFlashTimer > 0f) {
+            GLES30.glUniform1i(uUnlitLoc, 1)
+            val mDist = gunLen * 0.65f + 0.25f
+            drawBoxTransform(
+                gunX + fx * mDist, gunY, gunZ + fz * mDist,
+                0.28f, 0.28f, 0.28f, c.yawDeg + 45f, 20f,
+                1.0f, 0.72f, 0.24f, 0.92f
+            )
+            GLES30.glUniform1i(uUnlitLoc, 0)
+        }
+    }
+
+    private fun drawFirstPersonViewmodel(frame: GameEngine.RenderFrame) {
+        val bobX = cos(frame.walkPhase) * 0.014f * (1f - frame.adsBlend * 0.85f)
+        val bobY = sin(frame.walkPhase * 2f) * 0.013f * (1f - frame.adsBlend * 0.85f)
+        val kickBack = frame.viewmodelKick * 0.13f
+        val kickTilt = frame.viewmodelKick * 11f
+        val reloadDrop = if (frame.isReloading) -0.20f else 0f
+
+        val insp = frame.inspectProgress
+        val skinYaw = (10.5f * (1f - frame.adsBlend)) + insp * 46f
+        val rollTilt = insp * -18f
+        val baseX = (0.24f * (1f - frame.adsBlend)) - insp * 0.17f + bobX
+        val baseY = (-0.21f + 0.055f * frame.adsBlend) + insp * 0.06f + bobY + reloadDrop
+        val baseZ = -0.45f + insp * 0.06f + kickBack
+        val glowPulse = 0.78f + 0.22f * sin(pulseTime)
+
+        val skin = frame.localSkin
+        val (bR, bG, bB) = skin.baseRgb
+        val (aR, aG, aB) = skin.accentRgb
+        val (tR, tG, tB) = skin.trimRgb
+        val (gR, gG, gB) = skin.glowRgb
+        val skinTex = weaponSkinTextures[skin] ?: whiteTexture
+
+        // Animated bolt/pump rack curve (peaks halfway through fire cooldown)
+        val cycleSin = if (frame.boltPumpProgress in 0.08f..0.78f) {
+            sin(((frame.boltPumpProgress - 0.08f) / 0.70f) * kotlin.math.PI).toFloat()
+        } else 0f
+
+        // Operator Gloved Right Trigger Hand & Forearm
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
+        drawViewmodelPart(baseX + 0.02f, baseY - 0.08f, baseZ + 0.14f, 0.068f, 0.075f, 0.12f, kickTilt - 18f, skinYaw, rollTilt, 0.16f, 0.17f, 0.20f)
+        drawViewmodelPart(baseX + 0.09f, baseY - 0.15f, baseZ + 0.34f, 0.085f, 0.085f, 0.32f, kickTilt - 8f, skinYaw - 14f, rollTilt, 0.10f, 0.12f, 0.15f)
+        // Tactical gold/accent glove knuckle trim
+        drawViewmodelPart(baseX + 0.02f, baseY - 0.045f, baseZ + 0.11f, 0.072f, 0.018f, 0.06f, kickTilt - 18f, skinYaw, rollTilt, tR, tG, tB)
+
+        // Left Support Hand gripping forend (tracks shotgun pump rack)
+        val leftHandZ = if (frame.localWeapon == WeaponType.SHOTGUN) baseZ - 0.26f + cycleSin * 0.11f else baseZ - 0.28f
+        drawViewmodelPart(baseX - 0.055f, baseY - 0.055f, leftHandZ, 0.066f, 0.068f, 0.11f, kickTilt + 12f, skinYaw + 22f, rollTilt, 0.16f, 0.17f, 0.20f)
+        drawViewmodelPart(baseX - 0.17f, baseY - 0.13f, leftHandZ + 0.22f, 0.082f, 0.082f, 0.34f, kickTilt + 14f, skinYaw + 28f, rollTilt, 0.10f, 0.12f, 0.15f)
+
+        if (frame.localWeapon == WeaponType.SNIPER) {
+            // === DL-Q33 LOTUS FLAMES (Pearl-Crimson Crystalline Body + Twin Glowing Lotus Medallions + Flame Petals + Bipod) ===
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skinTex)
+            // Crystalline textured upper receiver
+            drawViewmodelPart(baseX, baseY + 0.015f, baseZ - 0.12f, 0.082f, 0.095f, 0.56f, kickTilt, skinYaw, rollTilt, 0.72f + bR * 0.35f, 0.72f + bG * 0.35f, 0.72f + bB * 0.35f)
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
+            // Skeletal Pearl-Gold Rear Stock & Curved Lotus Flame Tail
+            drawViewmodelPart(baseX, baseY - 0.012f, baseZ + 0.23f, 0.046f, 0.078f, 0.22f, kickTilt, skinYaw, rollTilt, bR, bG, bB)
+            drawViewmodelPart(baseX, baseY + 0.042f, baseZ + 0.26f, 0.028f, 0.036f, 0.18f, kickTilt + 22f, skinYaw, rollTilt, tR, tG, tB, bevelWedgeMesh)
+            drawViewmodelPart(baseX - 0.028f, baseY + 0.036f, baseZ + 0.22f, 0.014f, 0.068f, 0.14f, kickTilt + 28f, skinYaw, rollTilt, aR, aG, aB, diamondCoreMesh)
+            // Pistol grip & angled magazine
+            drawViewmodelPart(baseX, baseY - 0.080f, baseZ + 0.08f, 0.044f, 0.11f, 0.055f, kickTilt - 20f, skinYaw, rollTilt, bR, bG, bB)
+            drawViewmodelPart(baseX, baseY - 0.095f, baseZ - 0.10f, 0.042f, 0.10f, 0.095f, kickTilt + 8f, skinYaw, rollTilt, aR, aG, aB)
+
+            // Swept Crimson & Gold Lotus Flame Fins along dorsal rail & shroud
+            for (tier in 0 until 4) {
+                val zOff = -0.04f - tier * 0.085f
+                val yOff = 0.072f + tier * 0.008f
+                drawViewmodelPart(baseX, baseY + yOff, baseZ + zOff, 0.105f - tier * 0.008f, 0.034f, 0.072f, kickTilt - 24f, skinYaw, rollTilt, aR, aG, aB, bevelWedgeMesh)
+                drawViewmodelPart(baseX, baseY + yOff + 0.016f, baseZ + zOff, 0.068f - tier * 0.005f, 0.014f, 0.058f, kickTilt - 24f, skinYaw, rollTilt, tR, tG, tB, diamondCoreMesh)
+            }
+
+            // Brushed 24K Gold Skeletal Side Filigree Rails
+            drawViewmodelPart(baseX + 0.048f, baseY + 0.018f, baseZ - 0.16f, 0.016f, 0.024f, 0.66f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+            drawViewmodelPart(baseX - 0.048f, baseY + 0.018f, baseZ - 0.16f, 0.016f, 0.024f, 0.66f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+            drawViewmodelPart(baseX - 0.046f, baseY - 0.026f, baseZ - 0.22f, 0.014f, 0.018f, 0.52f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+
+            // Folding Gold Tactical Bipod Legs angled forward
+            drawViewmodelPart(baseX - 0.042f, baseY - 0.068f, baseZ - 0.44f, 0.018f, 0.115f, 0.026f, kickTilt + 36f, skinYaw, rollTilt, tR, tG, tB)
+            drawViewmodelPart(baseX + 0.042f, baseY - 0.068f, baseZ - 0.44f, 0.018f, 0.115f, 0.026f, kickTilt + 36f, skinYaw, rollTilt, tR, tG, tB)
+
+            // Animated Gold Bolt Handle (rotates & pulls back after each shot)
+            drawViewmodelPart(baseX - 0.058f, baseY + 0.040f + cycleSin * 0.025f, baseZ - 0.01f + cycleSin * 0.09f, 0.048f, 0.018f, 0.022f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+
+            // Heavy Fluted Barrel + Lotus Dragon-Head Muzzle Brake
+            drawViewmodelPart(baseX, baseY + 0.026f, baseZ - 0.58f, 0.030f, 0.030f, 0.68f, kickTilt, skinYaw, rollTilt, 0.22f, 0.20f, 0.22f)
+            drawViewmodelPart(baseX, baseY + 0.026f, baseZ - 0.90f, 0.052f, 0.048f, 0.095f, kickTilt, skinYaw, rollTilt, tR, tG, tB, bevelWedgeMesh)
+            drawViewmodelPart(baseX, baseY + 0.032f, baseZ - 0.96f, 0.046f, 0.042f, 0.045f, kickTilt, skinYaw, rollTilt, aR, aG, aB, diamondCoreMesh)
+
+            // Elevated Tactical Scope Tube + Gold Rings
+            drawViewmodelPart(baseX, baseY + 0.096f, baseZ - 0.02f, 0.026f, 0.034f, 0.22f, kickTilt, skinYaw, rollTilt, bR, bG, bB)
+            drawViewmodelPart(baseX, baseY + 0.132f, baseZ - 0.02f, 0.054f, 0.054f, 0.30f, kickTilt, skinYaw, rollTilt, bR * 0.85f, bG * 0.85f, bB * 0.85f)
+            drawViewmodelPart(baseX, baseY + 0.132f, baseZ - 0.17f, 0.070f, 0.070f, 0.07f, kickTilt, skinYaw, rollTilt, aR, aG, aB)
+            drawViewmodelPart(baseX, baseY + 0.132f, baseZ + 0.13f, 0.062f, 0.062f, 0.04f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+
+            // Twin Glowing Fiery Lotus Flame Halo Medallions (Scope Side + Rear Receiver!)
+            drawLotusHalo(
+                cx = baseX - 0.055f, cy = baseY + 0.095f, cz = baseZ - 0.04f,
+                radius = 0.052f,
+                pitchTilt = kickTilt, yawTilt = skinYaw, rollTilt = rollTilt,
+                trimR = tR, trimG = tG, trimB = tB,
+                glowR = gR * glowPulse, glowG = gG * glowPulse, glowB = gB * glowPulse
+            )
+            drawLotusHalo(
+                cx = baseX - 0.054f, cy = baseY + 0.035f, cz = baseZ + 0.12f,
+                radius = 0.042f,
+                pitchTilt = kickTilt, yawTilt = skinYaw, rollTilt = rollTilt,
+                trimR = tR, trimG = tG, trimB = tB,
+                glowR = gR * glowPulse, glowG = gG * glowPulse, glowB = gB * glowPulse
+            )
+
+            // Glowing Ember Core Strip, Live Rising Lotus Embers & Scope Ocular Glow
+            GLES30.glUniform1i(uUnlitLoc, 1)
+            drawViewmodelPart(baseX, baseY + 0.018f, baseZ - 0.24f, 0.034f, 0.026f, 0.56f, kickTilt, skinYaw, rollTilt, gR * glowPulse, gG * glowPulse, gB * glowPulse)
+            drawViewmodelPart(baseX, baseY + 0.132f, baseZ + 0.155f, 0.042f, 0.042f, 0.01f, kickTilt, skinYaw, rollTilt, gR * 0.85f, gG * 0.85f, gB * 0.85f)
+            // Animated floating lotus flame wisps rising off the medallions & rear stock
+            for (wisp in 0 until 4) {
+                val wp = ((pulseTime * 0.38f + wisp * 0.27f) % 1f)
+                val wy = baseY + 0.04f + wp * 0.14f
+                val wz = baseZ + 0.12f - wisp * 0.065f + wp * 0.04f
+                val ws = (1f - wp) * 0.018f
+                drawViewmodelPart(baseX - 0.045f, wy, wz, ws, ws * 1.8f, ws, kickTilt + wp * 35f, skinYaw, rollTilt, gR, gG, gB, diamondCoreMesh)
+            }
+            if (frame.muzzleFlashTimer > 0f) {
+                drawViewmodelPart(baseX, baseY + 0.026f, baseZ - 1.03f, 0.24f, 0.24f, 0.08f, 45f, skinYaw, rollTilt, gR, gG, gB, diamondCoreMesh)
+            }
+            GLES30.glUniform1i(uUnlitLoc, 0)
+        } else {
+            // === KRM-262 GLORIOUS BLAZE (Swept Mecha Armor Shrouds + Thruster Core + Crown Iron Sight + Animated Pump) ===
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skinTex)
+            drawViewmodelPart(baseX, baseY + 0.008f, baseZ - 0.03f, 0.096f, 0.122f, 0.50f, kickTilt, skinYaw, rollTilt, 0.92f, 0.92f, 0.92f)
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
+            // Gunmetal Slate-Blue Internal Chassis & Angled Grip/Stock
+            drawViewmodelPart(baseX, baseY - 0.012f, baseZ + 0.24f, 0.056f, 0.092f, 0.20f, kickTilt + 6f, skinYaw, rollTilt, aR, aG, aB)
+            drawViewmodelPart(baseX, baseY - 0.085f, baseZ + 0.10f, 0.046f, 0.105f, 0.055f, kickTilt - 22f, skinYaw, rollTilt, aR, aG, aB)
+
+            // Swept Olive-Gold Mecha Upper Wing Cowlings (Left & Right) using textured bevelWedgeMesh
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skinTex)
+            drawViewmodelPart(baseX - 0.056f, baseY + 0.048f, baseZ - 0.16f, 0.046f, 0.098f, 0.48f, kickTilt - 6f, skinYaw + 8f, rollTilt + 18f, 0.96f, 0.96f, 0.96f, bevelWedgeMesh)
+            drawViewmodelPart(baseX + 0.056f, baseY + 0.048f, baseZ - 0.16f, 0.046f, 0.098f, 0.48f, kickTilt - 6f, skinYaw - 8f, rollTilt - 18f, 0.96f, 0.96f, 0.96f, bevelWedgeMesh)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTexture)
+
+            // Dark Gunmetal Slate Lower Armor Plates + Slotted Cooling Vents
+            drawViewmodelPart(baseX - 0.062f, baseY + 0.002f, baseZ - 0.10f, 0.026f, 0.068f, 0.34f, kickTilt, skinYaw, rollTilt + 10f, aR, aG, aB, bevelWedgeMesh)
+            drawViewmodelPart(baseX + 0.062f, baseY + 0.002f, baseZ - 0.10f, 0.026f, 0.068f, 0.34f, kickTilt, skinYaw, rollTilt - 10f, aR, aG, aB, bevelWedgeMesh)
+            for (v in 0 until 4) {
+                val vz = -0.02f - v * 0.048f
+                drawViewmodelPart(baseX - 0.068f, baseY + 0.012f, baseZ + vz, 0.018f, 0.022f, 0.018f, kickTilt, skinYaw, rollTilt, 0.06f, 0.07f, 0.09f)
+            }
+
+            // Crimson Rear Stabilizer Wings & Side Trim Fins (trimRgb)
+            drawViewmodelPart(baseX - 0.068f, baseY + 0.040f, baseZ + 0.12f, 0.022f, 0.095f, 0.22f, kickTilt - 28f, skinYaw + 10f, rollTilt + 16f, tR, tG, tB, bevelWedgeMesh)
+            drawViewmodelPart(baseX + 0.068f, baseY + 0.040f, baseZ + 0.12f, 0.022f, 0.095f, 0.22f, kickTilt - 28f, skinYaw - 10f, rollTilt - 16f, tR, tG, tB, bevelWedgeMesh)
+
+            // Peaked Mecha Crown Iron Sight (Dual Horn Fins + Top Rail Bridge)
+            drawViewmodelPart(baseX, baseY + 0.096f, baseZ - 0.12f, 0.058f, 0.022f, 0.42f, kickTilt, skinYaw, rollTilt, bR, bG, bB)
+            drawViewmodelPart(baseX - 0.026f, baseY + 0.126f, baseZ - 0.02f, 0.014f, 0.052f, 0.055f, kickTilt - 14f, skinYaw, rollTilt + 22f, aR, aG, aB, bevelWedgeMesh)
+            drawViewmodelPart(baseX + 0.026f, baseY + 0.126f, baseZ - 0.02f, 0.014f, 0.052f, 0.055f, kickTilt - 14f, skinYaw, rollTilt - 22f, aR, aG, aB, bevelWedgeMesh)
+            drawViewmodelPart(baseX - 0.016f, baseY + 0.130f, baseZ - 0.34f, 0.010f, 0.044f, 0.036f, kickTilt, skinYaw, rollTilt + 16f, bR, bG, bB, diamondCoreMesh)
+            drawViewmodelPart(baseX + 0.016f, baseY + 0.130f, baseZ - 0.34f, 0.010f, 0.044f, 0.036f, kickTilt, skinYaw, rollTilt - 16f, bR, bG, bB, diamondCoreMesh)
+
+            // Heavy Ported Shotgun Barrel & Underbarrel Tube
+            drawViewmodelPart(baseX, baseY + 0.045f, baseZ - 0.37f, 0.042f, 0.042f, 0.44f, kickTilt, skinYaw, rollTilt, 0.16f, 0.18f, 0.22f)
+            drawViewmodelPart(baseX, baseY - 0.002f, baseZ - 0.34f, 0.032f, 0.032f, 0.38f, kickTilt, skinYaw, rollTilt, aR, aG, aB)
+            drawViewmodelPart(baseX, baseY + 0.045f, baseZ - 0.56f, 0.056f, 0.052f, 0.065f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+
+            // Animated Pump-Action Forend Grip (slides backward during pump cycle)
+            val pumpZ = baseZ - 0.28f + cycleSin * 0.11f
+            drawViewmodelPart(baseX, baseY - 0.026f, pumpZ, 0.072f, 0.056f, 0.25f, kickTilt, skinYaw, rollTilt, aR, aG, aB)
+            drawViewmodelPart(baseX, baseY - 0.060f, pumpZ - 0.02f, 0.040f, 0.038f, 0.09f, kickTilt + 15f, skinYaw, rollTilt, tR, tG, tB)
+
+            // Blazing Orange-Gold Plasma Thruster Core, Rising Exhaust Sparks & Crown Reticle Blade
+            GLES30.glUniform1i(uUnlitLoc, 1)
+            // Central front glowing sight post + rear flame emitter
+            drawViewmodelPart(baseX, baseY + 0.128f, baseZ - 0.34f, 0.008f, 0.036f, 0.012f, kickTilt, skinYaw, rollTilt, gR, gG, gB)
+            drawViewmodelPart(baseX, baseY + 0.120f, baseZ - 0.02f, 0.012f, 0.016f, 0.012f, kickTilt, skinYaw, rollTilt, tR, tG, tB)
+            // Side blazing thruster exhaust orb under left mecha wing (seen clearly in screenshot)
+            drawViewmodelPart(baseX - 0.068f, baseY + 0.032f, baseZ - 0.09f, 0.030f, 0.050f, 0.11f, kickTilt, skinYaw, rollTilt, gR * glowPulse, gG * glowPulse, gB * glowPulse, diamondCoreMesh)
+            drawViewmodelPart(baseX + 0.064f, baseY + 0.032f, baseZ - 0.09f, 0.020f, 0.038f, 0.10f, kickTilt, skinYaw, rollTilt, gR * glowPulse, gG * glowPulse, gB * glowPulse, diamondCoreMesh)
+            // Thruster exhaust flame plumes drifting backward from the intake vent
+            for (spark in 0 until 3) {
+                val sp = ((pulseTime * 0.55f + spark * 0.33f) % 1f)
+                val sz = baseZ - 0.08f + sp * 0.14f
+                val ss = (1f - sp) * 0.018f
+                drawViewmodelPart(baseX - 0.072f, baseY + 0.032f + sp * 0.025f, sz, ss, ss * 1.4f, ss * 2.2f, kickTilt, skinYaw, rollTilt, gR, gG, gB, diamondCoreMesh)
+            }
+            if (frame.muzzleFlashTimer > 0f) {
+                drawViewmodelPart(baseX, baseY + 0.042f, baseZ - 0.64f, 0.26f, 0.26f, 0.08f, 35f, skinYaw, rollTilt, gR, gG, gB, diamondCoreMesh)
+            }
+            GLES30.glUniform1i(uUnlitLoc, 0)
+        }
+    }
+
+    private fun drawLotusHalo(
+        cx: Float, cy: Float, cz: Float,
+        radius: Float,
+        pitchTilt: Float, yawTilt: Float, rollTilt: Float,
+        trimR: Float, trimG: Float, trimB: Float,
+        glowR: Float, glowG: Float, glowB: Float
+    ) {
+        // Gold filigree outer petals (rotated 0° & 45°)
+        drawViewmodelPart(cx, cy, cz, radius * 0.26f, radius * 1.95f, radius * 1.95f, pitchTilt, yawTilt, rollTilt, trimR, trimG, trimB)
+        drawViewmodelPart(cx, cy, cz, radius * 0.24f, radius * 1.75f, radius * 1.75f, pitchTilt + 45f, yawTilt, rollTilt, trimR, trimG, trimB)
+        // Blazing fiery lotus ember diamond core inside the medallion
+        GLES30.glUniform1i(uUnlitLoc, 1)
+        drawViewmodelPart(cx - 0.004f, cy, cz, radius * 0.34f, radius * 1.45f, radius * 1.45f, pitchTilt + 22f, yawTilt, rollTilt, glowR, glowG, glowB, diamondCoreMesh)
+        drawViewmodelPart(cx - 0.006f, cy, cz, radius * 0.38f, radius * 0.92f, radius * 0.92f, pitchTilt, yawTilt, rollTilt, 1.0f, 0.92f, 0.55f, diamondCoreMesh)
+        GLES30.glUniform1i(uUnlitLoc, 0)
+    }
+
+    private fun drawViewmodelPart(
+        cx: Float, cy: Float, cz: Float,
+        sx: Float, sy: Float, sz: Float,
+        pitchTilt: Float,
+        yawTilt: Float,
+        rollTilt: Float,
+        r: Float, g: Float, b: Float,
+        mesh: StaticMesh = unitCubeMesh
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, cx, cy, cz)
+        if (yawTilt != 0f) Matrix.rotateM(modelMatrix, 0, yawTilt, 0f, 1f, 0f)
+        if (rollTilt != 0f) Matrix.rotateM(modelMatrix, 0, rollTilt, 0f, 0f, 1f)
+        Matrix.rotateM(modelMatrix, 0, pitchTilt, 1f, 0f, 0f)
+        Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, vmProjMatrix, 0, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uModelLoc, 1, false, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
+        GLES30.glUniform4f(uColorLoc, r, g, b, 1f)
+        drawStaticMesh(mesh)
+    }
+
+    private fun drawBoxTransform(
+        cx: Float, cy: Float, cz: Float,
+        sx: Float, sy: Float, sz: Float,
+        yawDeg: Float, pitchDeg: Float,
+        r: Float, g: Float, b: Float, a: Float
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, cx, cy, cz)
+        if (yawDeg != 0f) Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        if (pitchDeg != 0f) Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+        Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uModelLoc, 1, false, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
+        GLES30.glUniform4f(uColorLoc, r, g, b, a)
+        drawStaticMesh(unitCubeMesh)
+    }
+
+    private fun drawBeam(start: Vec3, end: Vec3, thickness: Float, r: Float, g: Float, b: Float, a: Float) {
+        val mid = (start + end) * 0.5f
+        val diff = end - start
+        val len = diff.length()
+        if (len < 0.05f) return
+        val yaw = Math.toDegrees(kotlin.math.atan2(diff.x.toDouble(), diff.z.toDouble())).toFloat()
+        val horiz = kotlin.math.sqrt(diff.x * diff.x + diff.z * diff.z).coerceAtLeast(0.001f)
+        val pitch = -Math.toDegrees(kotlin.math.atan2(diff.y.toDouble(), horiz.toDouble())).toFloat()
+        drawBoxTransform(mid.x, mid.y, mid.z, thickness, thickness, len, yaw, pitch, r, g, b, a)
+    }
+
+    private fun drawStaticMesh(mesh: StaticMesh) {
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, mesh.vboId)
+        val stride = 8 * 4
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, 6 * 4)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+    }
+
+    private fun buildSanitariumStaticMeshes() {
+        val grouped = HashMap<MapMaterial, ArrayList<Float>>()
+        for (m in MapMaterial.entries) grouped[m] = ArrayList()
+
+        for (box in SanitariumMap.boxes) {
+            appendBoxVertices(grouped.getValue(box.material), box)
+        }
+        for (ramp in SanitariumMap.ramps) {
+            appendRampVertices(grouped.getValue(ramp.material), ramp)
+        }
+
+        mapMeshes.clear()
+        for ((mat, list) in grouped) {
+            if (list.isEmpty()) continue
+            val arr = list.toFloatArray()
+            val vbo = uploadVbo(arr)
+            mapMeshes[mat] = StaticMesh(vbo, arr.size / 8)
+        }
+    }
+
+    private fun createUnitCubeMesh(): StaticMesh {
+        val verts = ArrayList<Float>(36 * 8)
+        appendBoxVertices(
+            verts,
+            MapBox(-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, MapMaterial.CONCRETE_WALL, uvScale = 1f)
+        )
+        val arr = verts.toFloatArray()
+        return StaticMesh(uploadVbo(arr), arr.size / 8)
+    }
+
+    private fun createDiamondCoreMesh(): StaticMesh {
+        val out = ArrayList<Float>(24 * 8)
+        val top = floatArrayOf(0f, 0.5f, 0f)
+        val bot = floatArrayOf(0f, -0.5f, 0f)
+        val px = floatArrayOf(0.5f, 0f, 0f)
+        val nx = floatArrayOf(-0.5f, 0f, 0f)
+        val pz = floatArrayOf(0f, 0f, 0.5f)
+        val nz = floatArrayOf(0f, 0f, -0.5f)
+
+        fun tri(a: FloatArray, b: FloatArray, c: FloatArray) {
+            val ux = b[0] - a[0]; val uy = b[1] - a[1]; val uz = b[2] - a[2]
+            val vx = c[0] - a[0]; val vy = c[1] - a[1]; val vz = c[2] - a[2]
+            val nxv = uy * vz - uz * vy
+            val nyv = uz * vx - ux * vz
+            val nzv = ux * vy - uy * vx
+            val len = kotlin.math.sqrt(nxv * nxv + nyv * nyv + nzv * nzv).coerceAtLeast(1e-4f)
+            pushVert(out, a[0], a[1], a[2], nxv / len, nyv / len, nzv / len, 0.5f, 0f)
+            pushVert(out, b[0], b[1], b[2], nxv / len, nyv / len, nzv / len, 0f, 1f)
+            pushVert(out, c[0], c[1], c[2], nxv / len, nyv / len, nzv / len, 1f, 1f)
+        }
+
+        // Top 4 faces (CCW outward)
+        tri(top, pz, px)
+        tri(top, px, nz)
+        tri(top, nz, nx)
+        tri(top, nx, pz)
+        // Bottom 4 faces
+        tri(bot, px, pz)
+        tri(bot, nz, px)
+        tri(bot, nx, nz)
+        tri(bot, pz, nx)
+
+        val arr = out.toFloatArray()
+        return StaticMesh(uploadVbo(arr), arr.size / 8)
+    }
+
+    private fun createBevelWedgeMesh(): StaticMesh {
+        // Tapered angular armor shroud with verified outward CCW winding: wider back (+Z = 0.5), razor-swept front nose (-Z = -0.5)
+        val out = ArrayList<Float>(36 * 8)
+        val xL = -0.5f; val xR = 0.5f
+        val yB = -0.5f; val yT = 0.5f
+        val zF = -0.5f; val zK = 0.5f
+        val fL = -0.18f; val fR = 0.18f; val fB = -0.22f; val fT = 0.25f
+
+        pushQuad(out, fR, fB, zF, fL, fB, zF, fL, fT, zF, fR, fT, zF, 0f, 0f, -1f, 1f, 1f)     // Front tip (-Z)
+        pushQuad(out, xL, yB, zK, xR, yB, zK, xR, yT, zK, xL, yT, zK, 0f, 0f, 1f, 1f, 1f)      // Back (+Z)
+        pushQuad(out, fL, fB, zF, xL, yB, zK, xL, yT, zK, fL, fT, zF, -0.94f, 0f, -0.34f, 1f, 1f) // Left swept wall (-X)
+        pushQuad(out, xR, yB, zK, fR, fB, zF, fR, fT, zF, xR, yT, zK, 0.94f, 0f, -0.34f, 1f, 1f)  // Right swept wall (+X)
+        pushQuad(out, xL, yT, zK, xR, yT, zK, fR, fT, zF, fL, fT, zF, 0f, 0.94f, -0.32f, 1f, 1f)  // Top cowl (+Y)
+        pushQuad(out, fL, fB, zF, fR, fB, zF, xR, yB, zK, xL, yB, zK, 0f, -0.94f, -0.32f, 1f, 1f) // Bottom (-Y)
+
+        val arr = out.toFloatArray()
+        return StaticMesh(uploadVbo(arr), arr.size / 8)
+    }
+
+    private fun uploadVbo(data: FloatArray): Int {
+        val buf = allocateFloatBuffer(data.size)
+        buf.put(data).position(0)
+        val ids = IntArray(1)
+        GLES30.glGenBuffers(1, ids, 0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, ids[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, buf, GLES30.GL_STATIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        return ids[0]
+    }
+
+    private fun appendBoxVertices(out: ArrayList<Float>, b: MapBox) {
+        val x0 = b.minX; val y0 = b.minY; val z0 = b.minZ
+        val x1 = b.maxX; val y1 = b.maxY; val z1 = b.maxZ
+        val s = b.uvScale
+        val dx = (x1 - x0) * s
+        val dy = (y1 - y0) * s
+        val dz = (z1 - z0) * s
+
+        // Front (+Z)
+        pushQuad(out, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0f, 0f, 1f, dx, dy)
+        // Back (-Z)
+        pushQuad(out, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0f, 0f, -1f, dx, dy)
+        // Left (-X)
+        pushQuad(out, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1f, 0f, 0f, dz, dy)
+        // Right (+X)
+        pushQuad(out, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1f, 0f, 0f, dz, dy)
+        // Top (+Y)
+        pushQuad(out, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0f, 1f, 0f, dx, dz)
+        // Bottom (-Y)
+        pushQuad(out, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0f, -1f, 0f, dx, dz)
+    }
+
+    private fun appendRampVertices(out: ArrayList<Float>, r: MapRamp) {
+        val x0 = r.minX; val x1 = r.maxX; val z0 = r.minZ; val z1 = r.maxZ
+        val y00: Float; val y10: Float; val y11: Float; val y01: Float
+        if (r.alongZ) {
+            y00 = r.startY; y10 = r.startY
+            y11 = r.endY; y01 = r.endY
+        } else {
+            y00 = r.startY; y01 = r.startY
+            y10 = r.endY; y11 = r.endY
+        }
+        // Top sloped surface (CCW from above)
+        pushQuad(out, x0, y01, z1, x1, y11, z1, x1, y10, z0, x0, y00, z0, 0f, 0.92f, 0.35f, (x1 - x0) * 0.4f, (z1 - z0) * 0.4f)
+        // Underside & skirt walls
+        pushQuad(out, x0, 0f, z1, x1, 0f, z1, x1, y11, z1, x0, y01, z1, 0f, 0f, 1f, 1f, 1f)
+        pushQuad(out, x1, 0f, z0, x0, 0f, z0, x0, y00, z0, x1, y10, z0, 0f, 0f, -1f, 1f, 1f)
+        pushQuad(out, x0, 0f, z0, x0, 0f, z1, x0, y01, z1, x0, y00, z0, -1f, 0f, 0f, 1f, 1f)
+        pushQuad(out, x1, 0f, z1, x1, 0f, z0, x1, y10, z0, x1, y11, z1, 1f, 0f, 0f, 1f, 1f)
+    }
+
+    private fun pushQuad(
+        out: ArrayList<Float>,
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        x2: Float, y2: Float, z2: Float,
+        x3: Float, y3: Float, z3: Float,
+        nx: Float, ny: Float, nz: Float,
+        uMax: Float, vMax: Float
+    ) {
+        // Triangle 1: 0, 1, 2
+        pushVert(out, x0, y0, z0, nx, ny, nz, 0f, vMax)
+        pushVert(out, x1, y1, z1, nx, ny, nz, uMax, vMax)
+        pushVert(out, x2, y2, z2, nx, ny, nz, uMax, 0f)
+        // Triangle 2: 0, 2, 3
+        pushVert(out, x0, y0, z0, nx, ny, nz, 0f, vMax)
+        pushVert(out, x2, y2, z2, nx, ny, nz, uMax, 0f)
+        pushVert(out, x3, y3, z3, nx, ny, nz, 0f, 0f)
+    }
+
+    private fun pushVert(
+        out: ArrayList<Float>,
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        u: Float, v: Float
+    ) {
+        out.add(x); out.add(y); out.add(z)
+        out.add(nx); out.add(ny); out.add(nz)
+        out.add(u); out.add(v)
+    }
+
+    private fun allocateFloatBuffer(count: Int): FloatBuffer =
+        ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    private fun buildProgram(vs: String, fs: String): Int {
+        val vShader = compileShader(GLES30.GL_VERTEX_SHADER, vs)
+        val fShader = compileShader(GLES30.GL_FRAGMENT_SHADER, fs)
+        val prog = GLES30.glCreateProgram()
+        GLES30.glAttachShader(prog, vShader)
+        GLES30.glAttachShader(prog, fShader)
+        GLES30.glLinkProgram(prog)
+        return prog
+    }
+
+    private fun compileShader(type: Int, src: String): Int {
+        val s = GLES30.glCreateShader(type)
+        GLES30.glShaderSource(s, src)
+        GLES30.glCompileShader(s)
+        return s
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """#version 300 es
+            layout(location = 0) in vec3 aPos;
+            layout(location = 1) in vec3 aNormal;
+            layout(location = 2) in vec2 aUV;
+
+            uniform mat4 uMVP;
+            uniform mat4 uModel;
+
+            out vec3 vWorldPos;
+            out vec3 vNormal;
+            out vec2 vUV;
+
+            void main() {
+                vec4 world = uModel * vec4(aPos, 1.0);
+                vWorldPos = world.xyz;
+                vNormal = mat3(uModel) * aNormal;
+                vUV = aUV;
+                gl_Position = uMVP * vec4(aPos, 1.0);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """#version 300 es
+            precision mediump float;
+
+            in vec3 vWorldPos;
+            in vec3 vNormal;
+            in vec2 vUV;
+
+            uniform sampler2D uTex;
+            uniform vec4 uColor;
+            uniform vec3 uCamPos;
+            uniform int uFogEnabled;
+            uniform vec3 uMuzzlePos;
+            uniform float uMuzzleStrength;
+            uniform int uUnlit;
+            uniform float uSpecStrength;
+            uniform int uIsViewmodel;
+
+            out vec4 fragColor;
+
+            void main() {
+                vec4 tex = texture(uTex, vUV) * uColor;
+                if (uUnlit == 1) {
+                    fragColor = tex;
+                    return;
+                }
+
+                vec3 n = normalize(vNormal);
+                vec3 sunDir = normalize(vec3(0.45, 0.82, 0.35));
+                float sunDiff = max(dot(n, sunDir), 0.0);
+
+                // View direction & Blinn-Phong metallic specular + Fresnel rim
+                vec3 camOrigin = (uIsViewmodel == 1) ? vec3(0.0, 0.0, 0.0) : uCamPos;
+                vec3 viewDir = normalize(camOrigin - vWorldPos);
+                vec3 halfVec = normalize(sunDir + viewDir);
+                float spec = pow(max(dot(n, halfVec), 0.0), 32.0) * uSpecStrength;
+                float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * (uSpecStrength * 0.35);
+
+                // Hemisphere ambient (cool asylum sky + warm slate bounce)
+                float hemi = n.y * 0.5 + 0.5;
+                vec3 ambient = mix(vec3(0.20, 0.21, 0.24), vec3(0.42, 0.46, 0.52), hemi);
+
+                float ao = (uIsViewmodel == 1) ? 1.0 : (0.78 + 0.22 * clamp(vWorldPos.y / 3.5, 0.0, 1.0));
+                vec3 lit = tex.rgb * (ambient * ao + vec3(0.80, 0.76, 0.70) * sunDiff)
+                         + vec3(1.0, 0.94, 0.86) * spec
+                         + vec3(0.65, 0.78, 1.0) * rim;
+
+                // Muzzle flash point light
+                if (uMuzzleStrength > 0.01 && uIsViewmodel == 0) {
+                    vec3 toLight = uMuzzlePos - vWorldPos;
+                    float distSq = dot(toLight, toLight) + 0.4;
+                    float atten = uMuzzleStrength * clamp(6.0 / distSq, 0.0, 1.4);
+                    lit += tex.rgb * vec3(1.0, 0.62, 0.22) * atten;
+                }
+
+                if (uFogEnabled == 1 && uIsViewmodel == 0) {
+                    float dist = length(uCamPos - vWorldPos);
+                    float fogFactor = clamp((dist - 14.0) / 56.0, 0.0, 0.76);
+                    vec3 fogColor = vec3(0.10, 0.12, 0.15);
+                    lit = mix(lit, fogColor, fogFactor);
+                }
+
+                // Subtle filmic contrast boost
+                lit = lit / (lit + vec3(0.28));
+                lit *= 1.24;
+
+                fragColor = vec4(lit, tex.a);
+            }
+        """
+    }
+}

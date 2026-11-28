@@ -1,0 +1,1486 @@
+package com.example.engine
+
+import com.example.audio.TacticalAudioEngine
+import com.example.map.SanitariumMap
+import com.example.model.BotDifficulty
+import com.example.model.CombatantSnapshot
+import com.example.model.GameSettings
+import com.example.model.HudState
+import com.example.model.KillFeedEntry
+import com.example.model.LobbySlot
+import com.example.model.MatchMode
+import com.example.model.ParticleSnapshot
+import com.example.model.Stance
+import com.example.model.Team
+import com.example.model.TracerSnapshot
+import com.example.model.Vec3
+import com.example.model.WeaponSkin
+import com.example.model.WeaponType
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+class GameEngine(
+    private val audio: TacticalAudioEngine
+) {
+    data class InputFrame(
+        var moveX: Float = 0f,
+        var moveY: Float = 0f,
+        var yawDeltaDeg: Float = 0f,
+        var pitchDeltaDeg: Float = 0f,
+        var fireHeld: Boolean = false,
+        var fireJustPressed: Boolean = false,
+        var adsActive: Boolean = false,
+        var jumpRequested: Boolean = false,
+        var crouchRequested: Boolean = false,
+        var slideRequested: Boolean = false,
+        var reloadRequested: Boolean = false,
+        var swapWeaponRequested: Boolean = false
+    )
+
+    internal class Combatant(
+        val id: Int,
+        var name: String,
+        var team: Team,
+        var isBot: Boolean,
+        var isLocalPlayer: Boolean,
+        var clientId: Int = -1
+    ) {
+        var x = 0f
+        var y = 0.05f
+        var z = 0f
+        var vx = 0f
+        var vy = 0f
+        var vz = 0f
+        var yawDeg = 0f
+        var pitchDeg = 0f
+        var stance = Stance.STANDING
+        var eyeHeight = Stance.STANDING.eyeHeight
+        var cameraRollDeg = 0f
+
+        var primaryWeapon = WeaponType.SNIPER
+        var secondaryWeapon = WeaponType.SHOTGUN
+        var activeWeapon = WeaponType.SNIPER
+        var ammoInMag = activeWeapon.magSize
+        var reserveAmmo = activeWeapon.reserveAmmo
+
+        var hp = 100
+        val maxHp = 100
+        var alive = true
+        var respawnTimer = 0f
+        var spawnProtection = 0f
+        var timeSinceDamaged = 10f
+
+        var fireCooldown = 0f
+        var reloadTimer = 0f
+        var isReloading = false
+        var adsBlend = 0f
+        var isAds = false
+        var slideTimer = 0f
+        var slideDirX = 0f
+        var slideDirZ = 0f
+        var crouchToggled = false
+        var recoilPitchOffset = 0f
+        var recoilYawOffset = 0f
+        var walkPhase = 0f
+        var footstepAccum = 0f
+        var muzzleFlashTimer = 0f
+        var viewmodelKick = 0f
+
+        var kills = 0
+        var deaths = 0
+        var assists = 0
+        var headshots = 0
+        var killStreak = 0
+        var lastAttackerId = -1
+
+        // AI state
+        var targetWaypoint = 0
+        var aiReactionTimer = 0f
+        var aiStrafeDir = 1f
+        var aiStrafeTimer = 0f
+        var aiSightTargetId = -1
+    }
+
+    private val lock = Any()
+    private val rng = Random(System.currentTimeMillis())
+
+    private val combatants = ArrayList<Combatant>(10)
+    private val tracers = ArrayList<TracerSnapshot>(32)
+    private val particles = ArrayList<ParticleSnapshot>(96)
+    private val killFeed = ArrayList<KillFeedEntry>(6)
+    private var nextKillFeedId = 1L
+
+    private var localPlayerId = 0
+    private var matchMode = MatchMode.OFFLINE_BOTS
+    private var botDifficulty = BotDifficulty.NORMAL
+    private var scoreLimit = 40
+    private var matchTimeRemaining = 300f
+    private var blueScore = 0
+    private var redScore = 0
+    private var matchEnded = false
+    private var winningTeam: Team? = null
+
+    private var hitmarkerTimer = 0f
+    private var hitmarkerHeadshot = false
+    private var damageFlashTimer = 0f
+    private var inspectTimer = 0f
+    private var killBannerText: String? = null
+    private var killBannerTimer = 0f
+    private var enemyUnderCrosshair = false
+    private var breathPhase = 0f
+
+    @Volatile
+    var settings: GameSettings = GameSettings()
+
+    @Volatile
+    var currentPingMs: Int = 0
+
+    // Network callback hooks for Hotspot MP
+    var onLocalShotEvent: ((WeaponType, Vec3, Vec3) -> Unit)? = null
+    var onRemoteKillEvent: ((KillFeedEntry) -> Unit)? = null
+
+    private val input = InputFrame()
+
+    init {
+        startOfflineMatch(BotDifficulty.NORMAL, WeaponType.SNIPER, Team.BLUE, 40)
+    }
+
+    fun startOfflineMatch(
+        difficulty: BotDifficulty,
+        playerWeapon: WeaponType,
+        playerTeam: Team,
+        targetScore: Int = 40
+    ) {
+        synchronized(lock) {
+            matchMode = MatchMode.OFFLINE_BOTS
+            botDifficulty = difficulty
+            scoreLimit = targetScore
+            resetWorldState()
+
+            val blueNames = listOf("VANGUARD-1", "SOAP-02", "VIPER-03", "VALKYRIE", "REAPER-04")
+            val redNames = listOf("PHANTOM-1", "SPECTRE", "JACKAL", "RONIN", "WRAITH")
+
+            var idCounter = 0
+            // 5 Blue
+            for (i in 0 until 5) {
+                val isLocal = (playerTeam == Team.BLUE && i == 0)
+                val c = Combatant(
+                    id = idCounter++,
+                    name = if (isLocal) settings.playerName.ifBlank { "GHOST-01" } else blueNames[i],
+                    team = Team.BLUE,
+                    isBot = !isLocal,
+                    isLocalPlayer = isLocal
+                )
+                val w = if (isLocal) playerWeapon else if (i % 2 == 0) WeaponType.SNIPER else WeaponType.SHOTGUN
+                configureCombatantWeapon(c, w)
+                spawnCombatant(c, i)
+                combatants.add(c)
+                if (isLocal) localPlayerId = c.id
+            }
+            // 5 Red
+            for (i in 0 until 5) {
+                val isLocal = (playerTeam == Team.RED && i == 0)
+                val c = Combatant(
+                    id = idCounter++,
+                    name = if (isLocal) settings.playerName.ifBlank { "GHOST-01" } else redNames[i],
+                    team = Team.RED,
+                    isBot = !isLocal,
+                    isLocalPlayer = isLocal
+                )
+                val w = if (isLocal) playerWeapon else if (i % 2 == 0) WeaponType.SNIPER else WeaponType.SHOTGUN
+                configureCombatantWeapon(c, w)
+                spawnCombatant(c, i)
+                combatants.add(c)
+                if (isLocal) localPlayerId = c.id
+            }
+        }
+    }
+
+    fun startHotspotMatch(
+        mode: MatchMode,
+        slots: List<LobbySlot>,
+        localSlotIndex: Int,
+        difficulty: BotDifficulty,
+        targetScore: Int = 40
+    ) {
+        synchronized(lock) {
+            matchMode = mode
+            botDifficulty = difficulty
+            scoreLimit = targetScore
+            resetWorldState()
+
+            val blueIdxCounter = intArrayOf(0)
+            val redIdxCounter = intArrayOf(0)
+            slots.forEachIndexed { idx, slot ->
+                val isLocal = idx == localSlotIndex
+                val c = Combatant(
+                    id = idx,
+                    name = slot.occupantName,
+                    team = slot.team,
+                    isBot = !slot.isHuman,
+                    isLocalPlayer = isLocal,
+                    clientId = slot.clientId
+                )
+                configureCombatantWeapon(c, slot.weapon)
+                val spawnOrdinal = if (slot.team == Team.BLUE) blueIdxCounter[0]++ else redIdxCounter[0]++
+                spawnCombatant(c, spawnOrdinal)
+                combatants.add(c)
+                if (isLocal) localPlayerId = c.id
+            }
+        }
+    }
+
+    private fun resetWorldState() {
+        combatants.clear()
+        tracers.clear()
+        particles.clear()
+        killFeed.clear()
+        blueScore = 0
+        redScore = 0
+        matchTimeRemaining = 300f
+        matchEnded = false
+        winningTeam = null
+        hitmarkerTimer = 0f
+        damageFlashTimer = 0f
+    }
+
+    private fun configureCombatantWeapon(c: Combatant, preferred: WeaponType) {
+        c.primaryWeapon = preferred
+        c.secondaryWeapon = if (preferred == WeaponType.SNIPER) WeaponType.SHOTGUN else WeaponType.SNIPER
+        c.activeWeapon = preferred
+        c.ammoInMag = preferred.magSize
+        c.reserveAmmo = preferred.reserveAmmo
+    }
+
+    private fun spawnCombatant(c: Combatant, ordinal: Int) {
+        val spawns = if (c.team == Team.BLUE) SanitariumMap.blueSpawns else SanitariumMap.redSpawns
+        val sp = spawns[ordinal.mod(spawns.size)]
+        c.x = sp.x + (rng.nextFloat() - 0.5f) * 0.8f
+        c.y = sp.y
+        c.z = sp.z + (rng.nextFloat() - 0.5f) * 0.8f
+        c.vx = 0f
+        c.vy = 0f
+        c.vz = 0f
+        c.yawDeg = if (c.team == Team.BLUE) 0f else 180f // Blue faces +Z (South Courtyard), Red faces -Z (Sanitarium)
+        c.pitchDeg = 0f
+        c.hp = c.maxHp
+        c.alive = true
+        c.spawnProtection = 1.6f
+        c.timeSinceDamaged = 10f
+        c.stance = Stance.STANDING
+        c.eyeHeight = Stance.STANDING.eyeHeight
+        c.slideTimer = 0f
+        c.crouchToggled = false
+        c.isReloading = false
+        c.reloadTimer = 0f
+        c.ammoInMag = c.activeWeapon.magSize
+        c.reserveAmmo = c.activeWeapon.reserveAmmo
+        c.targetWaypoint = rng.nextInt(SanitariumMap.waypoints.size)
+        c.aiReactionTimer = botDifficulty.reactionDelaySec
+    }
+
+    // Input submission from Compose HUD / Touch / Gyro
+    fun setJoystick(x: Float, y: Float) {
+        synchronized(lock) {
+            input.moveX = x.coerceIn(-1f, 1f)
+            input.moveY = y.coerceIn(-1f, 1f)
+        }
+    }
+
+    fun addLookDelta(yawDeltaDeg: Float, pitchDeltaDeg: Float) {
+        synchronized(lock) {
+            input.yawDeltaDeg += yawDeltaDeg
+            input.pitchDeltaDeg += pitchDeltaDeg
+        }
+    }
+
+    fun setFireHeld(held: Boolean) {
+        synchronized(lock) {
+            if (held && !input.fireHeld) input.fireJustPressed = true
+            input.fireHeld = held
+        }
+    }
+
+    fun toggleAds() {
+        synchronized(lock) {
+            input.adsActive = !input.adsActive
+            audio.playAdsZoom(input.adsActive)
+        }
+    }
+
+    fun setAds(active: Boolean) {
+        synchronized(lock) {
+            if (input.adsActive != active) audio.playAdsZoom(active)
+            input.adsActive = active
+        }
+    }
+
+    fun requestJump() {
+        synchronized(lock) { input.jumpRequested = true }
+    }
+
+    fun requestCrouchToggle() {
+        synchronized(lock) { input.crouchRequested = true }
+    }
+
+    fun requestSlide() {
+        synchronized(lock) { input.slideRequested = true }
+    }
+
+    fun requestReload() {
+        synchronized(lock) { input.reloadRequested = true }
+    }
+
+    fun requestSwapWeapon() {
+        synchronized(lock) { input.swapWeaponRequested = true }
+    }
+
+    fun requestInspectWeapon() {
+        synchronized(lock) {
+            inspectTimer = 2.4f
+            val isSniper = combatants.getOrNull(localPlayerId)?.activeWeapon != WeaponType.SHOTGUN
+            audio.playInspect(isSniper)
+        }
+    }
+
+    fun step(rawDt: Float) {
+        val dt = rawDt.coerceIn(0.001f, 0.05f)
+        synchronized(lock) {
+            if (matchEnded) {
+                updateEffects(dt)
+                return
+            }
+
+            matchTimeRemaining = max(0f, matchTimeRemaining - dt)
+            if (matchTimeRemaining <= 0f) {
+                matchEnded = true
+                winningTeam = when {
+                    blueScore > redScore -> Team.BLUE
+                    redScore > blueScore -> Team.RED
+                    else -> null
+                }
+                return
+            }
+
+            breathPhase += dt * 1.9f
+            if (hitmarkerTimer > 0f) hitmarkerTimer = max(0f, hitmarkerTimer - dt)
+            if (damageFlashTimer > 0f) damageFlashTimer = max(0f, damageFlashTimer - dt)
+            if (inspectTimer > 0f) inspectTimer = max(0f, inspectTimer - dt)
+            if (killBannerTimer > 0f) {
+                killBannerTimer = max(0f, killBannerTimer - dt)
+                if (killBannerTimer <= 0f) killBannerText = null
+            }
+
+            val local = combatants.getOrNull(localPlayerId)
+            if (local != null) {
+                if (matchMode == MatchMode.HOTSPOT_CLIENT) {
+                    stepLocalPlayerClientOnly(local, dt)
+                } else {
+                    stepPlayer(local, dt)
+                }
+            }
+
+            if (matchMode != MatchMode.HOTSPOT_CLIENT) {
+                for (c in combatants) {
+                    if (c.isBot) {
+                        stepBot(c, dt)
+                    } else if (!c.isLocalPlayer) {
+                        stepRemoteHumanTimers(c, dt)
+                    }
+                }
+            } else {
+                for (c in combatants) {
+                    if (!c.isLocalPlayer) stepRemoteHumanTimers(c, dt)
+                }
+            }
+
+            // Update crosshair enemy check
+            enemyUnderCrosshair = local?.let { checkEnemyInCrosshair(it) } ?: false
+
+            updateEffects(dt)
+        }
+    }
+
+    private fun stepRemoteHumanTimers(c: Combatant, dt: Float) {
+        if (c.muzzleFlashTimer > 0f) c.muzzleFlashTimer = max(0f, c.muzzleFlashTimer - dt)
+        if (c.viewmodelKick > 0f) c.viewmodelKick = max(0f, c.viewmodelKick - dt * 5f)
+        val speedSq = c.vx * c.vx + c.vz * c.vz
+        if (speedSq > 0.25f) c.walkPhase += dt * 9f
+    }
+
+    private fun stepLocalPlayerClientOnly(p: Combatant, dt: Float) {
+        // Responsive local movement & look while Host authorizes hits & scores
+        stepPlayerPhysicsAndWeapons(p, dt, fireAuthoritative = false)
+    }
+
+    private fun stepPlayer(p: Combatant, dt: Float) {
+        stepPlayerPhysicsAndWeapons(p, dt, fireAuthoritative = true)
+    }
+
+    private fun stepPlayerPhysicsAndWeapons(p: Combatant, dt: Float, fireAuthoritative: Boolean) {
+        if (!p.alive) {
+            p.respawnTimer -= dt
+            input.yawDeltaDeg = 0f
+            input.pitchDeltaDeg = 0f
+            input.fireJustPressed = false
+            input.jumpRequested = false
+            input.slideRequested = false
+            input.crouchRequested = false
+            input.reloadRequested = false
+            input.swapWeaponRequested = false
+            if (p.respawnTimer <= 0f && matchMode != MatchMode.HOTSPOT_CLIENT) {
+                spawnCombatant(p, rng.nextInt(5))
+            }
+            return
+        }
+
+        if (p.spawnProtection > 0f) p.spawnProtection = max(0f, p.spawnProtection - dt)
+        p.timeSinceDamaged += dt
+        if (p.timeSinceDamaged >= 4.2f && p.hp < p.maxHp) {
+            p.hp = min(p.maxHp, p.hp + max(1, (22f * dt).toInt()))
+        }
+
+        // Apply look + scope sway
+        val adsMultiplier = when {
+            p.isAds && p.activeWeapon == WeaponType.SNIPER -> settings.sniperScopeSensitivity
+            p.isAds -> settings.adsSensitivity
+            else -> settings.lookSensitivity
+        }
+        p.yawDeg = (p.yawDeg + input.yawDeltaDeg * adsMultiplier) % 360f
+        p.pitchDeg = (p.pitchDeg + input.pitchDeltaDeg * adsMultiplier).coerceIn(-82f, 82f)
+        input.yawDeltaDeg = 0f
+        input.pitchDeltaDeg = 0f
+
+        // Smooth recoil recovery
+        p.recoilPitchOffset *= max(0f, 1f - dt * 9f)
+        p.recoilYawOffset *= max(0f, 1f - dt * 9f)
+
+        // Weapon swap
+        if (input.swapWeaponRequested) {
+            input.swapWeaponRequested = false
+            val next = if (p.activeWeapon == p.primaryWeapon) p.secondaryWeapon else p.primaryWeapon
+            p.activeWeapon = next
+            p.isReloading = false
+            p.reloadTimer = 0f
+            input.adsActive = false
+            p.ammoInMag = min(p.ammoInMag.coerceAtLeast(next.magSize), next.magSize)
+            p.reserveAmmo = next.reserveAmmo
+            p.fireCooldown = 0.25f
+            audio.playWeaponSwap()
+        }
+
+        // Reload
+        if (input.reloadRequested) {
+            input.reloadRequested = false
+            tryStartReload(p)
+        }
+        if (p.isReloading) {
+            p.reloadTimer -= dt
+            input.adsActive = false
+            if (p.reloadTimer <= 0f) {
+                finishReload(p)
+            }
+        }
+
+        // ADS transition
+        p.isAds = input.adsActive && !p.isReloading && p.slideTimer <= 0f
+        val targetAds = if (p.isAds) 1f else 0f
+        p.adsBlend += (targetAds - p.adsBlend) * min(1f, dt * 13f)
+
+        // Crouch & Slide
+        if (input.crouchRequested) {
+            input.crouchRequested = false
+            if (p.slideTimer <= 0f) {
+                p.crouchToggled = !p.crouchToggled
+            }
+        }
+
+        val yawRad = Math.toRadians(p.yawDeg.toDouble()).toFloat()
+        val fwdX = sin(yawRad)
+        val fwdZ = cos(yawRad)
+        val rightX = -cos(yawRad)
+        val rightZ = sin(yawRad)
+
+        val moveMag = sqrt(input.moveX * input.moveX + input.moveY * input.moveY).coerceIn(0f, 1f)
+        val wishDirX = fwdX * input.moveY + rightX * input.moveX
+        val wishDirZ = fwdZ * input.moveY + rightZ * input.moveX
+        val wishLen = sqrt(wishDirX * wishDirX + wishDirZ * wishDirZ)
+        val normWishX = if (wishLen > 1e-4f) wishDirX / wishLen else fwdX
+        val normWishZ = if (wishLen > 1e-4f) wishDirZ / wishLen else fwdZ
+
+        val floorY = SanitariumMap.supportFloorAt(p.x, p.z, p.y)
+        val onGround = p.y <= floorY + 0.08f && p.vy <= 0.1f
+
+        if (input.slideRequested) {
+            input.slideRequested = false
+            if (onGround && p.slideTimer <= 0f && moveMag > 0.25f) {
+                p.slideTimer = 0.62f
+                p.slideDirX = normWishX
+                p.slideDirZ = normWishZ
+                p.crouchToggled = false
+                input.adsActive = false
+                audio.playSlide()
+                spawnDustBurst(Vec3(p.x, p.y + 0.1f, p.z))
+            } else if (onGround && p.slideTimer <= 0f) {
+                p.crouchToggled = !p.crouchToggled
+            }
+        }
+
+        if (input.jumpRequested) {
+            input.jumpRequested = false
+            if (onGround) {
+                p.vy = 5.75f
+                p.slideTimer = 0f
+                p.crouchToggled = false
+                audio.playJump()
+            }
+        }
+
+        // Horizontal movement velocity
+        if (p.slideTimer > 0f) {
+            p.slideTimer = max(0f, p.slideTimer - dt)
+            val t = p.slideTimer / 0.62f
+            val slideSpeed = 4.2f + 7.2f * t
+            p.vx = p.slideDirX * slideSpeed
+            p.vz = p.slideDirZ * slideSpeed
+        } else {
+            val baseSpeed = if (p.activeWeapon == WeaponType.SHOTGUN) 6.6f else 5.8f
+            val sprintMult = if (settings.autoSprint && input.moveY > 0.72f && !p.isAds && !p.crouchToggled) 1.24f else 1.0f
+            val stanceMult = when {
+                p.isAds -> 0.56f
+                p.crouchToggled -> 0.60f
+                else -> 1.0f
+            }
+            val targetVx = if (wishLen > 1e-4f) normWishX * baseSpeed * sprintMult * stanceMult * moveMag else 0f
+            val targetVz = if (wishLen > 1e-4f) normWishZ * baseSpeed * sprintMult * stanceMult * moveMag else 0f
+            val accel = if (onGround) 16f else 6f
+            p.vx += (targetVx - p.vx) * min(1f, dt * accel)
+            p.vz += (targetVz - p.vz) * min(1f, dt * accel)
+        }
+
+        // Gravity & vertical move
+        p.vy -= 15.8f * dt
+        p.y += p.vy * dt
+        val nextFloor = SanitariumMap.supportFloorAt(p.x, p.z, p.y)
+        if (p.y <= nextFloor) {
+            p.y = nextFloor
+            p.vy = 0f
+        }
+
+        // Stance & eye height
+        p.stance = when {
+            p.slideTimer > 0f -> Stance.SLIDING
+            !onGround && p.y > nextFloor + 0.10f -> Stance.AIRBORNE
+            p.crouchToggled -> Stance.CROUCHING
+            else -> Stance.STANDING
+        }
+        p.eyeHeight += (p.stance.eyeHeight - p.eyeHeight) * min(1f, dt * 14f)
+        val targetRoll = if (p.stance == Stance.SLIDING) -7.5f else 0f
+        p.cameraRollDeg += (targetRoll - p.cameraRollDeg) * min(1f, dt * 12f)
+
+        val nextX = p.x + p.vx * dt
+        val nextZ = p.z + p.vz * dt
+        val (rx, rz) = SanitariumMap.resolveHorizontal(nextX, p.y, nextZ, 0.42f, p.stance.hitboxHeight)
+        p.x = rx
+        p.z = rz
+
+        // Footstep bob & audio
+        val horizSpeed = sqrt(p.vx * p.vx + p.vz * p.vz)
+        if (onGround && horizSpeed > 1.2f && p.stance != Stance.SLIDING) {
+            p.walkPhase += dt * horizSpeed * 1.45f
+            p.footstepAccum += dt * horizSpeed
+            if (p.footstepAccum >= 2.35f) {
+                p.footstepAccum = 0f
+                audio.playFootstep()
+            }
+        }
+
+        // Weapon timers & firing
+        if (p.fireCooldown > 0f) p.fireCooldown = max(0f, p.fireCooldown - dt)
+        if (p.muzzleFlashTimer > 0f) p.muzzleFlashTimer = max(0f, p.muzzleFlashTimer - dt)
+        if (p.viewmodelKick > 0f) p.viewmodelKick = max(0f, p.viewmodelKick - dt * 4.5f)
+
+        val wantsFire = input.fireJustPressed || input.fireHeld
+        input.fireJustPressed = false
+
+        if (wantsFire && p.fireCooldown <= 0f && !p.isReloading) {
+            if (p.ammoInMag > 0) {
+                fireWeapon(p, authoritative = fireAuthoritative)
+            } else {
+                tryStartReload(p)
+            }
+        }
+    }
+
+    private fun tryStartReload(c: Combatant) {
+        if (c.isReloading) return
+        if (c.ammoInMag >= c.activeWeapon.magSize || c.reserveAmmo <= 0) return
+        c.isReloading = true
+        c.reloadTimer = c.activeWeapon.reloadDurationSec
+        if (c.isLocalPlayer) audio.playReload(c.activeWeapon == WeaponType.SNIPER)
+    }
+
+    private fun finishReload(c: Combatant) {
+        c.isReloading = false
+        c.reloadTimer = 0f
+        val needed = c.activeWeapon.magSize - c.ammoInMag
+        val load = min(needed, c.reserveAmmo)
+        c.ammoInMag += load
+        c.reserveAmmo -= load
+    }
+
+    private fun fireWeapon(shooter: Combatant, authoritative: Boolean) {
+        val w = shooter.activeWeapon
+        shooter.ammoInMag--
+        shooter.fireCooldown = w.fireIntervalSec
+        shooter.muzzleFlashTimer = 0.085f
+        shooter.viewmodelKick = 1.0f
+
+        if (shooter.isLocalPlayer) {
+            inspectTimer = 0f
+            if (w == WeaponType.SNIPER) audio.playSniperShot() else audio.playShotgunBlast()
+            shooter.recoilPitchOffset += w.recoilPitchDeg
+            shooter.recoilYawOffset += (rng.nextFloat() - 0.5f) * w.recoilYawDeg * 2f
+            // Brief unscope on bolt-action sniper cycle like Call of Duty
+            if (w == WeaponType.SNIPER && shooter.isAds) {
+                input.adsActive = false
+            }
+        }
+
+        val origin = Vec3(shooter.x, shooter.y + shooter.eyeHeight, shooter.z)
+        val swayYaw = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) sin(breathPhase) * 0.25f else 0f
+        val swayPitch = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) cos(breathPhase * 0.7f) * 0.22f else 0f
+        val baseDir = directionFromAngles(
+            shooter.yawDeg + shooter.recoilYawOffset + swayYaw,
+            shooter.pitchDeg + shooter.recoilPitchOffset + swayPitch
+        )
+
+        if (!authoritative) {
+            onLocalShotEvent?.invoke(w, origin, baseDir)
+            if (shooter.ammoInMag == 0 && shooter.reserveAmmo > 0) tryStartReload(shooter)
+            return
+        }
+
+        val spread = computeSpreadRad(shooter)
+        var anyHit = false
+        var anyHeadshot = false
+
+        for (pellet in 0 until w.pellets) {
+            val dir = perturbDirection(baseDir, spread)
+            val wallHit = SanitariumMap.raycast(origin, dir, w.maxRange)
+            val wallDist = wallHit?.distance ?: w.maxRange
+
+            val playerHit = raycastCombatants(shooter, origin, dir, wallDist)
+            if (playerHit != null) {
+                val (victim, dist, isHeadshot) = playerHit
+                val endPt = origin + dir * dist
+                spawnTracer(origin + Vec3(0f, -0.08f, 0f) + dir * 0.6f, endPt, w == WeaponType.SNIPER)
+                spawnImpactSparks(endPt, isBlood = true)
+
+                val falloff = if (w == WeaponType.SHOTGUN) {
+                    (1f - ((dist - 7f).coerceAtLeast(0f) / 21f) * 0.78f).coerceIn(0.22f, 1f)
+                } else {
+                    1f
+                }
+                val dmg = (w.baseDamage * falloff * (if (isHeadshot) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(4)
+                applyDamage(shooter, victim, dmg, w, isHeadshot)
+                anyHit = true
+                if (isHeadshot) anyHeadshot = true
+            } else {
+                val endPt = origin + dir * wallDist
+                spawnTracer(origin + Vec3(0f, -0.08f, 0f) + dir * 0.6f, endPt, w == WeaponType.SNIPER)
+                if (wallHit != null) {
+                    spawnImpactSparks(endPt, isBlood = false)
+                }
+            }
+        }
+
+        if (shooter.isLocalPlayer && anyHit) {
+            hitmarkerTimer = 0.24f
+            hitmarkerHeadshot = anyHeadshot
+            audio.playHitmarker(anyHeadshot)
+        }
+
+        if (shooter.ammoInMag == 0 && shooter.reserveAmmo > 0) {
+            tryStartReload(shooter)
+        }
+    }
+
+    fun applyNetworkShot(shooterId: Int, weapon: WeaponType, origin: Vec3, baseDir: Vec3) {
+        synchronized(lock) {
+            val shooter = combatants.getOrNull(shooterId) ?: return
+            if (!shooter.alive) return
+            shooter.muzzleFlashTimer = 0.085f
+            val spread = if (weapon == WeaponType.SHOTGUN) weapon.adsSpreadRad else 0.002f
+            for (pellet in 0 until weapon.pellets) {
+                val dir = perturbDirection(baseDir, spread)
+                val wallHit = SanitariumMap.raycast(origin, dir, weapon.maxRange)
+                val wallDist = wallHit?.distance ?: weapon.maxRange
+                val playerHit = raycastCombatants(shooter, origin, dir, wallDist)
+                if (playerHit != null) {
+                    val (victim, dist, isHeadshot) = playerHit
+                    spawnTracer(origin + dir * 0.6f, origin + dir * dist, weapon == WeaponType.SNIPER)
+                    val falloff = if (weapon == WeaponType.SHOTGUN) {
+                        (1f - ((dist - 7f).coerceAtLeast(0f) / 21f) * 0.78f).coerceIn(0.22f, 1f)
+                    } else 1f
+                    val dmg = (weapon.baseDamage * falloff * (if (isHeadshot) weapon.headshotMultiplier else 1f)).toInt().coerceAtLeast(4)
+                    applyDamage(shooter, victim, dmg, weapon, isHeadshot)
+                } else {
+                    spawnTracer(origin + dir * 0.6f, origin + dir * wallDist, weapon == WeaponType.SNIPER)
+                }
+            }
+        }
+    }
+
+    private fun computeSpreadRad(c: Combatant): Float {
+        val w = c.activeWeapon
+        val base = if (c.isAds) w.adsSpreadRad else w.hipSpreadRad
+        val movePenalty = if (sqrt(c.vx * c.vx + c.vz * c.vz) > 1.5f && !c.isAds) 1.35f else 1.0f
+        val crouchBonus = if (c.stance == Stance.CROUCHING || c.stance == Stance.SLIDING) 0.78f else 1.0f
+        return base * movePenalty * crouchBonus
+    }
+
+    private fun raycastCombatants(
+        shooter: Combatant,
+        origin: Vec3,
+        dir: Vec3,
+        maxDist: Float
+    ): Triple<Combatant, Float, Boolean>? {
+        var bestDist = maxDist
+        var bestTarget: Combatant? = null
+        var bestHeadshot = false
+
+        for (target in combatants) {
+            if (!target.alive || target.team == shooter.team || target.id == shooter.id) continue
+
+            // Head sphere check first
+            val headCenter = Vec3(target.x, target.y + target.stance.hitboxHeight - 0.16f, target.z)
+            val headDist = intersectRaySphere(origin, dir, headCenter, 0.24f)
+            if (headDist != null && headDist < bestDist) {
+                bestDist = headDist
+                bestTarget = target
+                bestHeadshot = true
+                continue
+            }
+
+            // Body cylinder/AABB check
+            val halfW = 0.36f
+            val bodyDist = intersectRayAABB(
+                origin,
+                dir,
+                Vec3(target.x - halfW, target.y, target.z - halfW),
+                Vec3(target.x + halfW, target.y + target.stance.hitboxHeight - 0.28f, target.z + halfW)
+            )
+            if (bodyDist != null && bodyDist < bestDist) {
+                bestDist = bodyDist
+                bestTarget = target
+                bestHeadshot = false
+            }
+        }
+
+        return bestTarget?.let { Triple(it, bestDist, bestHeadshot) }
+    }
+
+    private fun applyDamage(
+        attacker: Combatant,
+        victim: Combatant,
+        damage: Int,
+        weapon: WeaponType,
+        isHeadshot: Boolean
+    ) {
+        if (!victim.alive || victim.spawnProtection > 0f) return
+        if (victim.lastAttackerId != -1 && victim.lastAttackerId != attacker.id) {
+            combatants.getOrNull(victim.lastAttackerId)?.let { prev ->
+                if (prev.team == attacker.team) prev.assists++
+            }
+        }
+        victim.lastAttackerId = attacker.id
+        victim.timeSinceDamaged = 0f
+        victim.hp = max(0, victim.hp - damage)
+        if (victim.isLocalPlayer) {
+            damageFlashTimer = 0.36f
+        }
+
+        if (victim.hp <= 0) {
+            victim.alive = false
+            victim.deaths++
+            victim.killStreak = 0
+            victim.respawnTimer = 2.8f
+            attacker.kills++
+            attacker.killStreak++
+            if (isHeadshot) attacker.headshots++
+            if (attacker.isLocalPlayer) {
+                audio.playKillConfirm()
+                killBannerText = when {
+                    attacker.killStreak >= 5 -> "UNSTOPPABLE! (${attacker.killStreak}x)"
+                    attacker.killStreak == 4 -> "MEGA KILL!"
+                    attacker.killStreak == 3 -> "TRIPLE KILL!"
+                    attacker.killStreak == 2 -> "DOUBLE KILL!"
+                    isHeadshot -> "HEADSHOT!"
+                    else -> "ELIMINATED"
+                }
+                killBannerTimer = 1.65f
+            }
+
+            if (attacker.team == Team.BLUE) blueScore++ else redScore++
+
+            val entry = KillFeedEntry(
+                id = nextKillFeedId++,
+                killerName = attacker.name,
+                killerTeam = attacker.team,
+                victimName = victim.name,
+                victimTeam = victim.team,
+                weapon = weapon,
+                isHeadshot = isHeadshot,
+                timestampMs = System.currentTimeMillis()
+            )
+            killFeed.add(0, entry)
+            if (killFeed.size > 5) killFeed.removeAt(killFeed.lastIndex)
+            onRemoteKillEvent?.invoke(entry)
+
+            if (blueScore >= scoreLimit || redScore >= scoreLimit) {
+                matchEnded = true
+                winningTeam = if (blueScore >= scoreLimit) Team.BLUE else Team.RED
+            }
+        }
+    }
+
+    private fun stepBot(bot: Combatant, dt: Float) {
+        if (!bot.alive) {
+            bot.respawnTimer -= dt
+            if (bot.respawnTimer <= 0f) {
+                spawnCombatant(bot, rng.nextInt(5))
+            }
+            return
+        }
+
+        if (bot.spawnProtection > 0f) bot.spawnProtection = max(0f, bot.spawnProtection - dt)
+        bot.timeSinceDamaged += dt
+        if (bot.timeSinceDamaged >= 4.5f && bot.hp < bot.maxHp) {
+            bot.hp = min(bot.maxHp, bot.hp + max(1, (18f * dt).toInt()))
+        }
+
+        if (bot.fireCooldown > 0f) bot.fireCooldown = max(0f, bot.fireCooldown - dt)
+        if (bot.muzzleFlashTimer > 0f) bot.muzzleFlashTimer = max(0f, bot.muzzleFlashTimer - dt)
+        if (bot.isReloading) {
+            bot.reloadTimer -= dt
+            if (bot.reloadTimer <= 0f) finishReload(bot)
+        }
+
+        // Find nearest visible enemy
+        val eye = Vec3(bot.x, bot.y + bot.eyeHeight, bot.z)
+        var bestEnemy: Combatant? = null
+        var bestEnemyDist = Float.MAX_VALUE
+        for (other in combatants) {
+            if (!other.alive || other.team == bot.team) continue
+            val otherEye = Vec3(other.x, other.y + other.eyeHeight * 0.85f, other.z)
+            val d = (otherEye - eye).length()
+            if (d < bestEnemyDist && SanitariumMap.hasLineOfSight(eye, otherEye)) {
+                bestEnemyDist = d
+                bestEnemy = other
+            }
+        }
+
+        val floorY = SanitariumMap.supportFloorAt(bot.x, bot.z, bot.y)
+        val onGround = bot.y <= floorY + 0.08f && bot.vy <= 0.1f
+
+        if (bestEnemy != null) {
+            if (bot.aiSightTargetId != bestEnemy.id) {
+                bot.aiSightTargetId = bestEnemy.id
+                bot.aiReactionTimer = botDifficulty.reactionDelaySec
+            } else {
+                bot.aiReactionTimer = max(0f, bot.aiReactionTimer - dt)
+            }
+
+            val dx = bestEnemy.x - bot.x
+            val dz = bestEnemy.z - bot.z
+            val targetYaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
+            val targetY = bestEnemy.y + bestEnemy.eyeHeight * 0.82f
+            val horiz = sqrt(dx * dx + dz * dz).coerceAtLeast(0.1f)
+            val targetPitch = Math.toDegrees(atan2((targetY - (bot.y + bot.eyeHeight)).toDouble(), horiz.toDouble())).toFloat()
+
+            val turnRate = (180f + (1f - botDifficulty.reactionDelaySec) * 420f) * dt
+            bot.yawDeg = approachAngle(bot.yawDeg, targetYaw, turnRate)
+            bot.pitchDeg = approachFloat(bot.pitchDeg, targetPitch, turnRate)
+
+            // Strafe, slide, or jump-shot based on difficulty
+            bot.aiStrafeTimer -= dt
+            if (bot.aiStrafeTimer <= 0f) {
+                bot.aiStrafeTimer = 0.7f + rng.nextFloat() * 0.9f
+                bot.aiStrafeDir = if (rng.nextFloat() < botDifficulty.strafeChance) {
+                    if (rng.nextBoolean()) 1f else -1f
+                } else 0f
+
+                if (onGround && bot.slideTimer <= 0f && rng.nextFloat() < botDifficulty.slideChance * 0.45f) {
+                    val yawRad = Math.toRadians(bot.yawDeg.toDouble()).toFloat()
+                    bot.slideTimer = 0.55f
+                    bot.slideDirX = -cos(yawRad) * (if (rng.nextBoolean()) 1f else -1f)
+                    bot.slideDirZ = sin(yawRad) * (if (rng.nextBoolean()) 1f else -1f)
+                } else if (onGround && rng.nextFloat() < botDifficulty.jumpShotChance * 0.38f) {
+                    bot.vy = 5.4f
+                }
+            }
+
+            // Desired engagement distance: shotgun rushes closer, sniper holds medium-long range
+            val preferredMin = if (bot.activeWeapon == WeaponType.SHOTGUN) 4f else 14f
+            val forwardMove = when {
+                bestEnemyDist > preferredMin + 4f -> 0.8f
+                bestEnemyDist < preferredMin - 2f -> -0.5f
+                else -> 0f
+            }
+            moveBotVector(bot, forwardMove, bot.aiStrafeDir, dt, onGround)
+
+            // Fire if reacted and within weapon envelope
+            val effectiveMax = if (bot.activeWeapon == WeaponType.SHOTGUN) 22f else 62f
+            if (bot.aiReactionTimer <= 0f && bot.fireCooldown <= 0f && !bot.isReloading && bestEnemyDist <= effectiveMax) {
+                if (bot.ammoInMag > 0) {
+                    fireBotWeapon(bot, bestEnemy)
+                } else {
+                    tryStartReload(bot)
+                }
+            }
+        } else {
+            bot.aiSightTargetId = -1
+            bot.aiReactionTimer = botDifficulty.reactionDelaySec
+            val wp = SanitariumMap.waypoints[bot.targetWaypoint]
+            val dx = wp.x - bot.x
+            val dz = wp.z - bot.z
+            val dist = sqrt(dx * dx + dz * dz)
+            if (dist < 1.8f) {
+                bot.targetWaypoint = rng.nextInt(SanitariumMap.waypoints.size)
+            } else {
+                val targetYaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
+                bot.yawDeg = approachAngle(bot.yawDeg, targetYaw, 260f * dt)
+                bot.pitchDeg = approachFloat(bot.pitchDeg, 0f, 180f * dt)
+                moveBotVector(bot, 1.0f, 0f, dt, onGround)
+            }
+        }
+
+        // Gravity & collision
+        bot.vy -= 15.8f * dt
+        bot.y += bot.vy * dt
+        val nextFloor = SanitariumMap.supportFloorAt(bot.x, bot.z, bot.y)
+        if (bot.y <= nextFloor) {
+            bot.y = nextFloor
+            bot.vy = 0f
+        }
+        bot.stance = when {
+            bot.slideTimer > 0f -> Stance.SLIDING
+            !onGround && bot.y > nextFloor + 0.25f -> Stance.AIRBORNE
+            else -> Stance.STANDING
+        }
+        bot.eyeHeight += (bot.stance.eyeHeight - bot.eyeHeight) * min(1f, dt * 12f)
+
+        val prevX = bot.x
+        val prevZ = bot.z
+        val (rx, rz) = SanitariumMap.resolveHorizontal(bot.x + bot.vx * dt, bot.y, bot.z + bot.vz * dt, 0.42f, bot.stance.hitboxHeight)
+        bot.x = rx
+        bot.z = rz
+        if (bestEnemy == null && abs(rx - prevX) + abs(rz - prevZ) < 0.01f) {
+            bot.targetWaypoint = rng.nextInt(SanitariumMap.waypoints.size)
+        }
+        val spd = sqrt(bot.vx * bot.vx + bot.vz * bot.vz)
+        if (spd > 0.5f) bot.walkPhase += dt * spd * 1.4f
+    }
+
+    private fun moveBotVector(bot: Combatant, forward: Float, strafe: Float, dt: Float, onGround: Boolean) {
+        if (bot.slideTimer > 0f) {
+            bot.slideTimer = max(0f, bot.slideTimer - dt)
+            val spd = 4.0f + 5.8f * (bot.slideTimer / 0.55f)
+            bot.vx = bot.slideDirX * spd
+            bot.vz = bot.slideDirZ * spd
+            return
+        }
+        val yawRad = Math.toRadians(bot.yawDeg.toDouble()).toFloat()
+        val fwdX = sin(yawRad)
+        val fwdZ = cos(yawRad)
+        val rightX = -cos(yawRad)
+        val rightZ = sin(yawRad)
+        val spd = (if (bot.activeWeapon == WeaponType.SHOTGUN) 5.8f else 4.9f) * botDifficulty.moveSpeedScale
+        val wx = fwdX * forward + rightX * strafe
+        val wz = fwdZ * forward + rightZ * strafe
+        val len = sqrt(wx * wx + wz * wz).coerceAtLeast(1f)
+        val accel = if (onGround) 12f else 4f
+        bot.vx += ((wx / len) * spd - bot.vx) * min(1f, dt * accel)
+        bot.vz += ((wz / len) * spd - bot.vz) * min(1f, dt * accel)
+    }
+
+    private fun fireBotWeapon(bot: Combatant, target: Combatant) {
+        val w = bot.activeWeapon
+        bot.ammoInMag--
+        bot.fireCooldown = w.fireIntervalSec / botDifficulty.fireRateScale
+        bot.muzzleFlashTimer = 0.085f
+
+        combatants.getOrNull(localPlayerId)?.let { lp ->
+            val dx = bot.x - lp.x
+            val dy = bot.y - lp.y
+            val dz = bot.z - lp.z
+            val dist = sqrt(dx * dx + dy * dy + dz * dz)
+            if (dist < 44f) {
+                val gain = (1f - dist / 44f) * 0.48f
+                audio.playDistantShot(w == WeaponType.SNIPER, gain)
+            }
+        }
+
+        val origin = Vec3(bot.x, bot.y + bot.eyeHeight, bot.z)
+        val aimHead = rng.nextFloat() < botDifficulty.headshotChance
+        val targetPt = Vec3(
+            target.x,
+            target.y + if (aimHead) target.stance.hitboxHeight - 0.16f else target.stance.hitboxHeight * 0.58f,
+            target.z
+        )
+        val idealDir = (targetPt - origin).normalized()
+        val totalSpread = botDifficulty.aimJitterRad + if (w == WeaponType.SHOTGUN) w.adsSpreadRad else 0.002f
+
+        for (pellet in 0 until w.pellets) {
+            val dir = perturbDirection(idealDir, totalSpread)
+            val wallHit = SanitariumMap.raycast(origin, dir, w.maxRange)
+            val wallDist = wallHit?.distance ?: w.maxRange
+            val playerHit = raycastCombatants(bot, origin, dir, wallDist)
+            if (playerHit != null) {
+                val (victim, dist, isHead) = playerHit
+                val endPt = origin + dir * dist
+                spawnTracer(origin + dir * 0.5f, endPt, w == WeaponType.SNIPER)
+                spawnImpactSparks(endPt, isBlood = true)
+                val falloff = if (w == WeaponType.SHOTGUN) {
+                    (1f - ((dist - 7f).coerceAtLeast(0f) / 21f) * 0.78f).coerceIn(0.22f, 1f)
+                } else 1f
+                val dmg = (w.baseDamage * falloff * (if (isHead) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(4)
+                applyDamage(bot, victim, dmg, w, isHead)
+            } else {
+                spawnTracer(origin + dir * 0.5f, origin + dir * wallDist, w == WeaponType.SNIPER)
+            }
+        }
+        if (bot.ammoInMag == 0 && bot.reserveAmmo > 0) tryStartReload(bot)
+    }
+
+    private fun checkEnemyInCrosshair(local: Combatant): Boolean {
+        if (!local.alive) return false
+        val origin = Vec3(local.x, local.y + local.eyeHeight, local.z)
+        val dir = directionFromAngles(local.yawDeg, local.pitchDeg)
+        val wallHit = SanitariumMap.raycast(origin, dir, 70f)
+        val wallDist = wallHit?.distance ?: 70f
+        return raycastCombatants(local, origin, dir, wallDist) != null
+    }
+
+    private fun spawnTracer(start: Vec3, end: Vec3, isSniper: Boolean) {
+        if (!settings.graphicsQuality.tracersEnabled) return
+        if (tracers.size >= 28) tracers.removeAt(0)
+        tracers.add(TracerSnapshot(start, end, isSniper, life = 0.16f, maxLife = 0.16f))
+    }
+
+    private fun spawnImpactSparks(pos: Vec3, isBlood: Boolean) {
+        if (!settings.muzzleParticles) return
+        val maxP = settings.graphicsQuality.maxParticles
+        val count = if (isBlood) 5 else 4
+        for (i in 0 until count) {
+            if (particles.size >= maxP) particles.removeAt(0)
+            val vx = (rng.nextFloat() - 0.5f) * 4.5f
+            val vy = rng.nextFloat() * 3.5f + 0.6f
+            val vz = (rng.nextFloat() - 0.5f) * 4.5f
+            particles.add(
+                ParticleSnapshot(
+                    pos = pos,
+                    vel = Vec3(vx, vy, vz),
+                    colorR = if (isBlood) 0.85f else 1.0f,
+                    colorG = if (isBlood) 0.10f else 0.72f,
+                    colorB = if (isBlood) 0.10f else 0.25f,
+                    size = if (isBlood) 0.11f else 0.08f,
+                    life = 0.35f,
+                    maxLife = 0.35f
+                )
+            )
+        }
+    }
+
+    private fun spawnDustBurst(pos: Vec3) {
+        if (!settings.muzzleParticles) return
+        val maxP = settings.graphicsQuality.maxParticles
+        for (i in 0 until 6) {
+            if (particles.size >= maxP) particles.removeAt(0)
+            particles.add(
+                ParticleSnapshot(
+                    pos = pos,
+                    vel = Vec3((rng.nextFloat() - 0.5f) * 2.5f, rng.nextFloat() * 1.6f, (rng.nextFloat() - 0.5f) * 2.5f),
+                    colorR = 0.72f,
+                    colorG = 0.68f,
+                    colorB = 0.60f,
+                    size = 0.14f,
+                    life = 0.42f,
+                    maxLife = 0.42f
+                )
+            )
+        }
+    }
+
+    private fun updateEffects(dt: Float) {
+        val tIt = tracers.iterator()
+        while (tIt.hasNext()) {
+            val t = tIt.next()
+            val next = t.life - dt
+            if (next <= 0f) tIt.remove()
+            else {
+                val idx = tracers.indexOf(t)
+                if (idx >= 0) tracers[idx] = t.copy(life = next)
+            }
+        }
+        val pIt = particles.listIterator()
+        while (pIt.hasNext()) {
+            val p = pIt.next()
+            val nl = p.life - dt
+            if (nl <= 0f) pIt.remove()
+            else {
+                pIt.set(
+                    p.copy(
+                        pos = p.pos + p.vel * dt,
+                        vel = Vec3(p.vel.x * 0.94f, p.vel.y - 9.8f * dt, p.vel.z * 0.94f),
+                        life = nl
+                    )
+                )
+            }
+        }
+    }
+
+    data class RenderFrame(
+        val cameraPos: Vec3,
+        val cameraYawDeg: Float,
+        val cameraPitchDeg: Float,
+        val cameraRollDeg: Float,
+        val fovDeg: Float,
+        val localWeapon: WeaponType,
+        val localSkin: WeaponSkin,
+        val adsBlend: Float,
+        val walkPhase: Float,
+        val viewmodelKick: Float,
+        val boltPumpProgress: Float,
+        val inspectProgress: Float,
+        val muzzleFlashTimer: Float,
+        val isReloading: Boolean,
+        val isAlive: Boolean,
+        val combatants: List<CombatantSnapshot>,
+        val tracers: List<TracerSnapshot>,
+        val particles: List<ParticleSnapshot>
+    )
+
+    fun captureRenderFrame(): RenderFrame {
+        synchronized(lock) {
+            val local = combatants.getOrNull(localPlayerId) ?: combatants.first()
+            val baseFov = settings.fovDegrees
+            val targetFov = local.activeWeapon.adsFovDeg
+            val fov = baseFov + (targetFov - baseFov) * local.adsBlend
+            val swayYaw = if (local.isAds && local.activeWeapon == WeaponType.SNIPER) sin(breathPhase) * 0.22f else 0f
+            val swayPitch = if (local.isAds && local.activeWeapon == WeaponType.SNIPER) cos(breathPhase * 0.7f) * 0.18f else 0f
+            val bobY = if (local.stance != Stance.SLIDING) sin(local.walkPhase * 2f) * 0.032f * (1f - local.adsBlend * 0.8f) else 0f
+            val cycleProg = (local.fireCooldown / local.activeWeapon.fireIntervalSec).coerceIn(0f, 1f)
+            val inspProg = if (inspectTimer > 0f && !local.isAds && !local.isReloading) {
+                sin((1f - inspectTimer / 2.4f) * PI).toFloat()
+            } else 0f
+
+            val camPos = Vec3(local.x, local.y + local.eyeHeight + bobY, local.z)
+            val snaps = combatants.map { c ->
+                CombatantSnapshot(
+                    id = c.id,
+                    name = c.name,
+                    team = c.team,
+                    isBot = c.isBot,
+                    isLocalPlayer = c.isLocalPlayer,
+                    x = c.x,
+                    y = c.y,
+                    z = c.z,
+                    yawDeg = c.yawDeg,
+                    pitchDeg = c.pitchDeg,
+                    stance = c.stance,
+                    weapon = c.activeWeapon,
+                    hp = c.hp,
+                    maxHp = c.maxHp,
+                    alive = c.alive,
+                    kills = c.kills,
+                    deaths = c.deaths,
+                    assists = c.assists,
+                    headshots = c.headshots,
+                    walkPhase = c.walkPhase,
+                    muzzleFlashTimer = c.muzzleFlashTimer,
+                    isAds = c.isAds
+                )
+            }
+            return RenderFrame(
+                cameraPos = camPos,
+                cameraYawDeg = local.yawDeg + local.recoilYawOffset + swayYaw,
+                cameraPitchDeg = (local.pitchDeg + local.recoilPitchOffset + swayPitch).coerceIn(-85f, 85f),
+                cameraRollDeg = local.cameraRollDeg,
+                fovDeg = fov,
+                localWeapon = local.activeWeapon,
+                localSkin = settings.skinFor(local.activeWeapon),
+                adsBlend = local.adsBlend,
+                walkPhase = local.walkPhase,
+                viewmodelKick = local.viewmodelKick,
+                boltPumpProgress = cycleProg,
+                inspectProgress = inspProg,
+                muzzleFlashTimer = local.muzzleFlashTimer,
+                isReloading = local.isReloading,
+                isAlive = local.alive,
+                combatants = snaps,
+                tracers = tracers.toList(),
+                particles = particles.toList()
+            )
+        }
+    }
+
+    fun captureHudState(): HudState {
+        synchronized(lock) {
+            val local = combatants.getOrNull(localPlayerId)
+            val snaps = combatants.map { c ->
+                CombatantSnapshot(
+                    id = c.id,
+                    name = c.name,
+                    team = c.team,
+                    isBot = c.isBot,
+                    isLocalPlayer = c.isLocalPlayer,
+                    x = c.x,
+                    y = c.y,
+                    z = c.z,
+                    yawDeg = c.yawDeg,
+                    pitchDeg = c.pitchDeg,
+                    stance = c.stance,
+                    weapon = c.activeWeapon,
+                    hp = c.hp,
+                    maxHp = c.maxHp,
+                    alive = c.alive,
+                    kills = c.kills,
+                    deaths = c.deaths,
+                    assists = c.assists,
+                    headshots = c.headshots,
+                    walkPhase = c.walkPhase,
+                    muzzleFlashTimer = c.muzzleFlashTimer,
+                    isAds = c.isAds
+                )
+            }
+            if (local == null) return HudState()
+            val reloadProg = if (local.isReloading) {
+                1f - (local.reloadTimer / local.activeWeapon.reloadDurationSec).coerceIn(0f, 1f)
+            } else 0f
+            val speedNorm = (sqrt(local.vx * local.vx + local.vz * local.vz) / 6.5f).coerceIn(0f, 1f)
+            val spreadScale = (1f + speedNorm * 0.85f) * (1f - local.adsBlend * 0.72f) *
+                (if (local.stance == Stance.CROUCHING || local.stance == Stance.SLIDING) 0.78f else 1f)
+
+            return HudState(
+                hp = local.hp,
+                maxHp = local.maxHp,
+                weapon = local.activeWeapon,
+                ammoInMag = local.ammoInMag,
+                reserveAmmo = local.reserveAmmo,
+                isReloading = local.isReloading,
+                reloadProgress = reloadProg,
+                isAds = local.isAds,
+                adsBlend = local.adsBlend,
+                stance = local.stance,
+                isSliding = local.stance == Stance.SLIDING,
+                isAlive = local.alive,
+                respawnSeconds = local.respawnTimer.coerceAtLeast(0f),
+                hitmarkerAlpha = (hitmarkerTimer / 0.24f).coerceIn(0f, 1f),
+                hitmarkerIsHeadshot = hitmarkerHeadshot,
+                damageFlashAlpha = (damageFlashTimer / 0.36f).coerceIn(0f, 1f),
+                crosshairSpread = spreadScale.coerceIn(0.35f, 2.2f),
+                enemyUnderCrosshair = enemyUnderCrosshair,
+                blueScore = blueScore,
+                redScore = redScore,
+                scoreLimit = scoreLimit,
+                timeRemainingSec = matchTimeRemaining.toInt(),
+                matchEnded = matchEnded,
+                winningTeam = winningTeam,
+                killStreak = local.killStreak,
+                killBannerText = killBannerText,
+                killBannerAlpha = (killBannerTimer / 1.65f).coerceIn(0f, 1f),
+                isInspecting = inspectTimer > 0f,
+                killFeed = killFeed.toList(),
+                scoreboard = snaps.sortedByDescending { it.kills * 100 - it.deaths },
+                minimapEntities = snaps.filter { it.alive },
+                localX = local.x,
+                localZ = local.z,
+                localYawDeg = local.yawDeg,
+                pingMs = currentPingMs,
+                activeBotDifficulty = botDifficulty,
+                isMultiplayer = matchMode != MatchMode.OFFLINE_BOTS
+            )
+        }
+    }
+
+    // Multiplayer serialization helpers
+    fun exportHostSnapshotBytes(): ByteArray {
+        synchronized(lock) {
+            val sb = StringBuilder(512)
+            sb.append("S|").append(blueScore).append('|').append(redScore).append('|')
+                .append(matchTimeRemaining.toInt()).append('|').append(if (matchEnded) 1 else 0).append('|')
+                .append(winningTeam?.ordinal ?: -1).append('\n')
+            for (c in combatants) {
+                sb.append(c.id).append(',')
+                    .append("%.2f".format(java.util.Locale.US, c.x)).append(',')
+                    .append("%.2f".format(java.util.Locale.US, c.y)).append(',')
+                    .append("%.2f".format(java.util.Locale.US, c.z)).append(',')
+                    .append("%.1f".format(java.util.Locale.US, c.yawDeg)).append(',')
+                    .append("%.1f".format(java.util.Locale.US, c.pitchDeg)).append(',')
+                    .append(c.stance.ordinal).append(',')
+                    .append(c.activeWeapon.ordinal).append(',')
+                    .append(c.hp).append(',')
+                    .append(if (c.alive) 1 else 0).append(',')
+                    .append(c.kills).append(',')
+                    .append(c.deaths).append(',')
+                    .append(c.headshots).append(',')
+                    .append(if (c.muzzleFlashTimer > 0f) 1 else 0)
+                    .append('\n')
+            }
+            return sb.toString().toByteArray(Charsets.UTF_8)
+        }
+    }
+
+    fun importHostSnapshotBytes(bytes: ByteArray) {
+        val text = bytes.toString(Charsets.UTF_8)
+        val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
+        if (lines.isEmpty()) return
+        val header = lines[0].split('|')
+        if (header.size < 6 || header[0] != "S") return
+        synchronized(lock) {
+            blueScore = header[1].toIntOrNull() ?: blueScore
+            redScore = header[2].toIntOrNull() ?: redScore
+            matchTimeRemaining = (header[3].toIntOrNull() ?: matchTimeRemaining.toInt()).toFloat()
+            matchEnded = header[4] == "1"
+            val wt = header[5].toIntOrNull() ?: -1
+            winningTeam = Team.entries.getOrNull(wt)
+
+            for (i in 1 until lines.size) {
+                val p = lines[i].split(',')
+                if (p.size < 14) continue
+                val id = p[0].toIntOrNull() ?: continue
+                val c = combatants.getOrNull(id) ?: continue
+                if (!c.isLocalPlayer) {
+                    c.x = p[1].toFloatOrNull() ?: c.x
+                    c.y = p[2].toFloatOrNull() ?: c.y
+                    c.z = p[3].toFloatOrNull() ?: c.z
+                    c.yawDeg = p[4].toFloatOrNull() ?: c.yawDeg
+                    c.pitchDeg = p[5].toFloatOrNull() ?: c.pitchDeg
+                    c.stance = Stance.entries.getOrNull(p[6].toIntOrNull() ?: 0) ?: Stance.STANDING
+                    c.activeWeapon = WeaponType.entries.getOrNull(p[7].toIntOrNull() ?: 0) ?: WeaponType.SNIPER
+                    if (p[13] == "1") c.muzzleFlashTimer = 0.08f
+                } else {
+                    val prevHp = c.hp
+                    val newHp = p[8].toIntOrNull() ?: c.hp
+                    if (newHp < prevHp) damageFlashTimer = 0.35f
+                    val wasDead = !c.alive
+                    val nowAlive = p[9] == "1"
+                    if (wasDead && nowAlive) {
+                        c.x = p[1].toFloatOrNull() ?: c.x
+                        c.y = p[2].toFloatOrNull() ?: c.y
+                        c.z = p[3].toFloatOrNull() ?: c.z
+                    }
+                }
+                c.hp = p[8].toIntOrNull() ?: c.hp
+                c.alive = p[9] == "1"
+                c.kills = p[10].toIntOrNull() ?: c.kills
+                c.deaths = p[11].toIntOrNull() ?: c.deaths
+                c.headshots = p[12].toIntOrNull() ?: c.headshots
+            }
+        }
+    }
+
+    fun exportLocalClientPosePacket(): String {
+        synchronized(lock) {
+            val c = combatants.getOrNull(localPlayerId) ?: return ""
+            return "P|$localPlayerId|${"%.2f".format(java.util.Locale.US, c.x)}|" +
+                "${"%.2f".format(java.util.Locale.US, c.y)}|" +
+                "${"%.2f".format(java.util.Locale.US, c.z)}|" +
+                "${"%.1f".format(java.util.Locale.US, c.yawDeg)}|" +
+                "${"%.1f".format(java.util.Locale.US, c.pitchDeg)}|" +
+                "${c.stance.ordinal}|${c.activeWeapon.ordinal}"
+        }
+    }
+
+    fun applyRemoteClientPose(parts: List<String>) {
+        if (parts.size < 9) return
+        val id = parts[1].toIntOrNull() ?: return
+        synchronized(lock) {
+            val c = combatants.getOrNull(id) ?: return
+            if (!c.alive || c.isLocalPlayer || c.isBot) return
+            c.x = parts[2].toFloatOrNull() ?: c.x
+            c.y = parts[3].toFloatOrNull() ?: c.y
+            c.z = parts[4].toFloatOrNull() ?: c.z
+            c.yawDeg = parts[5].toFloatOrNull() ?: c.yawDeg
+            c.pitchDeg = parts[6].toFloatOrNull() ?: c.pitchDeg
+            c.stance = Stance.entries.getOrNull(parts[7].toIntOrNull() ?: 0) ?: Stance.STANDING
+            c.activeWeapon = WeaponType.entries.getOrNull(parts[8].toIntOrNull() ?: 0) ?: WeaponType.SNIPER
+        }
+    }
+
+    fun pushNetworkKillFeed(entry: KillFeedEntry) {
+        synchronized(lock) {
+            killFeed.add(0, entry)
+            if (killFeed.size > 5) killFeed.removeAt(killFeed.lastIndex)
+        }
+    }
+
+    private fun directionFromAngles(yawDeg: Float, pitchDeg: Float): Vec3 {
+        val yr = Math.toRadians(yawDeg.toDouble())
+        val pr = Math.toRadians(pitchDeg.toDouble())
+        val cp = cos(pr)
+        return Vec3(
+            (sin(yr) * cp).toFloat(),
+            sin(pr).toFloat(),
+            (cos(yr) * cp).toFloat()
+        ).normalized()
+    }
+
+    private fun perturbDirection(dir: Vec3, spreadRad: Float): Vec3 {
+        if (spreadRad <= 1e-5f) return dir
+        val rx = (rng.nextFloat() - 0.5f) * 2f * spreadRad
+        val ry = (rng.nextFloat() - 0.5f) * 2f * spreadRad
+        val rz = (rng.nextFloat() - 0.5f) * 2f * spreadRad
+        return Vec3(dir.x + rx, dir.y + ry, dir.z + rz).normalized()
+    }
+
+    private fun intersectRaySphere(origin: Vec3, dir: Vec3, center: Vec3, radius: Float): Float? {
+        val oc = origin - center
+        val b = oc.x * dir.x + oc.y * dir.y + oc.z * dir.z
+        val c = oc.x * oc.x + oc.y * oc.y + oc.z * oc.z - radius * radius
+        val disc = b * b - c
+        if (disc < 0f) return null
+        val t = -b - sqrt(disc)
+        return if (t >= 0f) t else null
+    }
+
+    private fun intersectRayAABB(origin: Vec3, dir: Vec3, minB: Vec3, maxB: Vec3): Float? {
+        val invX = if (abs(dir.x) > 1e-6f) 1f / dir.x else 1e9f
+        val invY = if (abs(dir.y) > 1e-6f) 1f / dir.y else 1e9f
+        val invZ = if (abs(dir.z) > 1e-6f) 1f / dir.z else 1e9f
+        val t1 = (minB.x - origin.x) * invX
+        val t2 = (maxB.x - origin.x) * invX
+        val t3 = (minB.y - origin.y) * invY
+        val t4 = (maxB.y - origin.y) * invY
+        val t5 = (minB.z - origin.z) * invZ
+        val t6 = (maxB.z - origin.z) * invZ
+        val tmin = max(min(t1, t2), max(min(t3, t4), min(t5, t6)))
+        val tmax = min(max(t1, t2), min(max(t3, t4), max(t5, t6)))
+        return if (tmax >= max(0f, tmin)) max(0f, tmin) else null
+    }
+
+    private fun approachAngle(current: Float, target: Float, maxDelta: Float): Float {
+        var diff = ((target - current + 540f) % 360f) - 180f
+        if (diff > maxDelta) diff = maxDelta
+        if (diff < -maxDelta) diff = -maxDelta
+        return current + diff
+    }
+
+    private fun approachFloat(current: Float, target: Float, maxDelta: Float): Float {
+        val diff = target - current
+        return when {
+            diff > maxDelta -> current + maxDelta
+            diff < -maxDelta -> current - maxDelta
+            else -> target
+        }
+    }
+}

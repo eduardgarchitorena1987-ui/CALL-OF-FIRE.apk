@@ -1,0 +1,6 @@
+{
+  "name": "Call of Fire",
+  "description": "Offline 5v5 tactical FPS featuring the Sanitarium map, Sniper & Shotgun loadouts, 5 bot difficulty tiers, gyro & HUD customization, and local Hotspot multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

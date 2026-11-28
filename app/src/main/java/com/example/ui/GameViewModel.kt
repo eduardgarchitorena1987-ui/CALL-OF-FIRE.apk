@@ -1,0 +1,216 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.TacticalAudioEngine
+import com.example.data.SettingsRepository
+import com.example.engine.GameEngine
+import com.example.engine.GyroController
+import com.example.model.BotDifficulty
+import com.example.model.GameSettings
+import com.example.model.HudButtonConfig
+import com.example.model.HudButtonId
+import com.example.model.HudState
+import com.example.model.MatchMode
+import com.example.model.Team
+import com.example.model.WeaponSkin
+import com.example.model.WeaponType
+import com.example.network.HotspotMultiplayerManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class AppScreen {
+    HOME,
+    HOTSPOT_LOBBY,
+    SETTINGS,
+    IN_GAME
+}
+
+class GameViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val settingsRepo = SettingsRepository(application)
+    val audioEngine = TacticalAudioEngine()
+    val gyroController = GyroController(application)
+    val gameEngine = GameEngine(audioEngine)
+    val hotspotManager = HotspotMultiplayerManager(gameEngine)
+
+    private val _currentScreen = MutableStateFlow(AppScreen.HOME)
+    val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _returnScreenFromSettings = MutableStateFlow(AppScreen.HOME)
+
+    private val _settings = MutableStateFlow(GameSettings())
+    val settings: StateFlow<GameSettings> = _settings.asStateFlow()
+
+    private val _selectedWeapon = MutableStateFlow(WeaponType.SNIPER)
+    val selectedWeapon: StateFlow<WeaponType> = _selectedWeapon.asStateFlow()
+
+    private val _selectedDifficulty = MutableStateFlow(BotDifficulty.NORMAL)
+    val selectedDifficulty: StateFlow<BotDifficulty> = _selectedDifficulty.asStateFlow()
+
+    private val _selectedTeam = MutableStateFlow(Team.BLUE)
+    val selectedTeam: StateFlow<Team> = _selectedTeam.asStateFlow()
+
+    private val _selectedScoreLimit = MutableStateFlow(40)
+    val selectedScoreLimit: StateFlow<Int> = _selectedScoreLimit.asStateFlow()
+
+    private val _hudState = MutableStateFlow(HudState())
+    val hudState: StateFlow<HudState> = _hudState.asStateFlow()
+
+    private val _fps = MutableStateFlow(60)
+    val fps: StateFlow<Int> = _fps.asStateFlow()
+
+    private val _frameMs = MutableStateFlow(16.6f)
+    val frameMs: StateFlow<Float> = _frameMs.asStateFlow()
+
+    private val _isMatchPaused = MutableStateFlow(false)
+    val isMatchPaused: StateFlow<Boolean> = _isMatchPaused.asStateFlow()
+
+    init {
+        audioEngine.startMixer()
+        viewModelScope.launch {
+            settingsRepo.settingsFlow.collect { loaded ->
+                _settings.value = loaded
+                gameEngine.settings = loaded
+                audioEngine.updateVolumes(loaded.masterVolume, loaded.sfxVolume, loaded.hitmarkerSound)
+            }
+        }
+
+        // Poll HudState smoothly at ~30Hz while in-game
+        viewModelScope.launch {
+            while (isActive) {
+                if (_currentScreen.value == AppScreen.IN_GAME) {
+                    _hudState.value = gameEngine.captureHudState()
+                }
+                delay(33L)
+            }
+        }
+
+        // Auto-enter IN_GAME when Hotspot lobby launches
+        viewModelScope.launch {
+            hotspotManager.matchLaunched.collect { launched ->
+                if (launched) {
+                    _isMatchPaused.value = false
+                    _currentScreen.value = AppScreen.IN_GAME
+                }
+            }
+        }
+    }
+
+    fun selectWeapon(weapon: WeaponType) {
+        audioEngine.playUiClick()
+        _selectedWeapon.value = weapon
+        hotspotManager.updateLocalWeapon(weapon)
+    }
+
+    fun selectWeaponSkin(skin: WeaponSkin) {
+        audioEngine.playUiClick()
+        updateSettings { cur ->
+            if (skin.weapon == WeaponType.SNIPER) cur.copy(sniperSkin = skin)
+            else cur.copy(shotgunSkin = skin)
+        }
+    }
+
+    fun selectDifficulty(difficulty: BotDifficulty) {
+        audioEngine.playUiClick()
+        _selectedDifficulty.value = difficulty
+        hotspotManager.updateDifficulty(difficulty)
+    }
+
+    fun selectTeam(team: Team) {
+        audioEngine.playUiClick()
+        _selectedTeam.value = team
+    }
+
+    fun selectScoreLimit(limit: Int) {
+        audioEngine.playUiClick()
+        _selectedScoreLimit.value = limit
+    }
+
+    fun deployOffline5v5() {
+        audioEngine.playUiClick()
+        hotspotManager.stopAll()
+        gameEngine.startOfflineMatch(
+            difficulty = _selectedDifficulty.value,
+            playerWeapon = _selectedWeapon.value,
+            playerTeam = _selectedTeam.value,
+            targetScore = _selectedScoreLimit.value
+        )
+        _isMatchPaused.value = false
+        _currentScreen.value = AppScreen.IN_GAME
+    }
+
+    fun openHotspotLobby() {
+        hotspotManager.startDiscoveryScan()
+        _currentScreen.value = AppScreen.HOTSPOT_LOBBY
+    }
+
+    fun openSettings(from: AppScreen = _currentScreen.value) {
+        _returnScreenFromSettings.value = from
+        if (from == AppScreen.IN_GAME) {
+            _isMatchPaused.value = true
+        }
+        _currentScreen.value = AppScreen.SETTINGS
+    }
+
+    fun closeSettings() {
+        val dest = _returnScreenFromSettings.value
+        if (dest == AppScreen.IN_GAME) {
+            _isMatchPaused.value = false
+        }
+        _currentScreen.value = dest
+    }
+
+    fun exitToHome() {
+        hotspotManager.stopAll()
+        _isMatchPaused.value = false
+        _currentScreen.value = AppScreen.HOME
+    }
+
+    fun togglePause() {
+        _isMatchPaused.value = !_isMatchPaused.value
+    }
+
+    fun setPaused(paused: Boolean) {
+        _isMatchPaused.value = paused
+    }
+
+    fun updateFps(fpsVal: Int, frameTimeMs: Float) {
+        _fps.value = fpsVal
+        _frameMs.value = frameTimeMs
+    }
+
+    fun updateSettings(transform: (GameSettings) -> GameSettings) {
+        val updated = transform(_settings.value)
+        _settings.value = updated
+        gameEngine.settings = updated
+        audioEngine.updateVolumes(updated.masterVolume, updated.sfxVolume, updated.hitmarkerSound)
+        viewModelScope.launch {
+            settingsRepo.saveSettings(updated)
+        }
+    }
+
+    fun updateHudButton(id: HudButtonId, config: HudButtonConfig) {
+        updateSettings { cur ->
+            cur.copy(hudLayout = cur.hudLayout + (id to config))
+        }
+    }
+
+    fun resetHudLayout() {
+        viewModelScope.launch {
+            settingsRepo.resetHudLayout(_settings.value)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        gyroController.stop()
+        hotspotManager.stopAll()
+        audioEngine.shutdown()
+    }
+}

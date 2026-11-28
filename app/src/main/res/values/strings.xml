@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Call of Fire</string>
+    <string name="tagline">OFFLINE TACTICAL 5V5</string>
+    <string name="map_sanitarium">SANITARIUM</string>
+    <string name="weapon_sniper_name">DL-Q33 LOTUS FLAMES</string>
+    <string name="weapon_shotgun_name">KRM-262 CRIMSON DEVIL</string>
+</resources>

@@ -1,0 +1,92 @@
+package com.example
+
+import com.example.audio.TacticalAudioEngine
+import com.example.engine.GameEngine
+import com.example.map.SanitariumMap
+import com.example.model.BotDifficulty
+import com.example.model.Stance
+import com.example.model.Team
+import com.example.model.Vec3
+import com.example.model.WeaponType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ExampleUnitTest {
+
+    @Test
+    fun sanitarium_ramps_and_raycast_work() {
+        val wallHit = SanitariumMap.raycast(Vec3(0f, 1.5f, 0f), Vec3(0f, 0f, -1f), 50f)
+        assertNotNull(wallHit)
+        val rampY = SanitariumMap.supportFloorAt(-17f, -2.25f, 2.0f)
+        assertTrue(rampY > 0.5f && rampY < 3.4f)
+    }
+
+    @Test
+    fun offline_5v5_spawns_10_and_supports_weapons_slide_jump_crouch() {
+        val engine = GameEngine(TacticalAudioEngine())
+        engine.startOfflineMatch(BotDifficulty.IMPOSSIBLE, WeaponType.SNIPER, Team.BLUE, 40)
+
+        val hud0 = engine.captureHudState()
+        assertEquals(10, hud0.scoreboard.size)
+        assertEquals(5, hud0.scoreboard.count { it.team == Team.BLUE })
+        assertEquals(5, hud0.scoreboard.count { it.team == Team.RED })
+        assertEquals(WeaponType.SNIPER, hud0.weapon)
+        assertEquals(5, hud0.ammoInMag)
+
+        // Fire sniper consumes 1 round
+        engine.setFireHeld(true)
+        engine.step(0.016f)
+        engine.setFireHeld(false)
+        assertEquals(4, engine.captureHudState().ammoInMag)
+
+        // Swap to shotgun
+        engine.requestSwapWeapon()
+        engine.step(0.016f)
+        assertEquals(WeaponType.SHOTGUN, engine.captureHudState().weapon)
+
+        // Crouch toggle
+        engine.requestCrouchToggle()
+        engine.step(0.016f)
+        assertEquals(Stance.CROUCHING, engine.captureHudState().stance)
+
+        // Slide while moving forward
+        engine.setJoystick(0f, 1f)
+        engine.requestSlide()
+        engine.step(0.033f)
+        assertTrue(engine.captureHudState().isSliding)
+
+        // Jump cancels slide into airborne
+        engine.requestJump()
+        engine.step(0.04f)
+        engine.step(0.04f)
+        assertEquals(Stance.AIRBORNE, engine.captureHudState().stance)
+
+        // Inspect weapon triggers active inspection state
+        engine.requestInspectWeapon()
+        engine.step(0.016f)
+        assertTrue(engine.captureHudState().isInspecting)
+    }
+
+    @Test
+    fun weapon_skins_and_165fps_settings_work() {
+        assertEquals(3, com.example.model.WeaponSkin.forWeapon(WeaponType.SNIPER).size)
+        assertEquals(4, com.example.model.WeaponSkin.forWeapon(WeaponType.SHOTGUN).size)
+        assertEquals(
+            com.example.model.WeaponSkin.SHOTGUN_GLORIOUS_BLAZE,
+            com.example.model.WeaponSkin.defaultFor(WeaponType.SHOTGUN)
+        )
+
+        val settings = com.example.model.GameSettings(
+            targetFps = 165,
+            viewmodelFovDegrees = 88f,
+            sniperSkin = com.example.model.WeaponSkin.SNIPER_ABYSSAL_FROST,
+            shotgunSkin = com.example.model.WeaponSkin.SHOTGUN_TOXIC_VENOM
+        )
+        assertEquals(165, settings.targetFps)
+        assertEquals(88f, settings.viewmodelFovDegrees, 0.01f)
+        assertEquals(com.example.model.WeaponSkin.SNIPER_ABYSSAL_FROST, settings.skinFor(WeaponType.SNIPER))
+        assertEquals(com.example.model.WeaponSkin.SHOTGUN_TOXIC_VENOM, settings.skinFor(WeaponType.SHOTGUN))
+    }
+}
