@@ -8,6 +8,7 @@ import com.example.data.SettingsRepository
 import com.example.engine.GameEngine
 import com.example.engine.GyroController
 import com.example.model.BotDifficulty
+import com.example.model.CameraPerspective
 import com.example.model.GameSettings
 import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
@@ -192,6 +193,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.updateVolumes(updated.masterVolume, updated.sfxVolume, updated.hitmarkerSound)
         viewModelScope.launch {
             settingsRepo.saveSettings(updated)
+        }
+    }
+
+    fun togglePerspective() {
+        audioEngine.playUiClick()
+        updateSettings { cur ->
+            val next = if (cur.cameraPerspective == CameraPerspective.FIRST_PERSON) {
+                CameraPerspective.THIRD_PERSON
+            } else {
+                CameraPerspective.FIRST_PERSON
+            }
+            cur.copy(cameraPerspective = next)
+        }
+    }
+
+    fun swapTppShoulder() {
+        audioEngine.playUiClick()
+        updateSettings { cur ->
+            val flipped = if (kotlin.math.abs(cur.tppShoulderOffset) < 0.12f) 0.56f else -cur.tppShoulderOffset
+            cur.copy(tppShoulderOffset = flipped)
         }
     }
 

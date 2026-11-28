@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BotDifficulty
+import com.example.model.CameraPerspective
 import com.example.model.GameSettings
 import com.example.model.Team
 import com.example.model.WeaponSkin
@@ -216,8 +217,9 @@ fun HomeScreen(
                                 color = TextPrimary,
                                 letterSpacing = 2.2.sp
                             )
+                            val viewTag = if (settings.cameraPerspective == CameraPerspective.THIRD_PERSON) "3P" else "1P"
                             Text(
-                                text = "LOBBY • ${settings.playerName} • ${settings.targetFps} FPS • FOV ${settings.fovDegrees.toInt()}° / 1P ${settings.viewmodelFovDegrees.toInt()}°",
+                                text = "LOBBY • ${settings.playerName} • $viewTag • ${settings.targetFps} FPS • FOV ${settings.fovDegrees.toInt()}°",
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 10.sp,
                                 color = MythicGold,
@@ -433,9 +435,9 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    FeatureBadge(Icons.Default.GpsFixed, "3D Mythic Gun + Inspect")
+                    FeatureBadge(Icons.Default.GpsFixed, "1P/3P View • Mythic Guns")
                     FeatureBadge(Icons.Default.Bolt, "Fire • Slide • Jump • Crouch")
-                    FeatureBadge(Icons.Default.Settings, "Gyro • 1P FOV • 165 FPS")
+                    FeatureBadge(Icons.Default.Settings, "Gyro • 3P Camera • 165 FPS")
                 }
             }
 

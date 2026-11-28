@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -86,6 +87,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.GameEngine
 import com.example.engine.GyroController
 import com.example.map.SanitariumMap
+import com.example.model.CameraPerspective
 import com.example.model.CombatantSnapshot
 import com.example.model.GameSettings
 import com.example.model.HudButtonConfig
@@ -230,16 +232,19 @@ fun GameScreenWrapper(
 
         if (hudState.isAlive && !(hudState.weapon == WeaponType.SNIPER && hudState.adsBlend > 0.72f)) {
             DynamicCrosshair(
+                weapon = hudState.weapon,
                 spread = hudState.crosshairSpread,
                 enemyUnder = hudState.enemyUnderCrosshair,
                 hitmarkerAlpha = hudState.hitmarkerAlpha,
                 hitmarkerHeadshot = hudState.hitmarkerIsHeadshot,
+                lastHitDamage = hudState.lastHitDamage,
                 modifier = Modifier.align(Alignment.Center)
             )
         } else if (hudState.hitmarkerAlpha > 0.01f) {
             HitmarkerOnly(
                 alpha = hudState.hitmarkerAlpha,
                 isHeadshot = hudState.hitmarkerIsHeadshot,
+                lastHitDamage = hudState.lastHitDamage,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -415,7 +420,8 @@ fun GameScreenWrapper(
             CustomizableCombatHud(
                 settings = settings,
                 hudState = hudState,
-                gameEngine = viewModel.gameEngine
+                gameEngine = viewModel.gameEngine,
+                onTogglePerspective = { viewModel.togglePerspective() }
             )
         }
 
@@ -443,11 +449,13 @@ fun GameScreenWrapper(
 
         if (hudState.isAlive && !hudState.matchEnded) {
             val activeSkin = settings.skinFor(hudState.weapon)
+            val sniperSkin = settings.skinFor(WeaponType.SNIPER)
+            val shotgunSkin = settings.skinFor(WeaponType.SHOTGUN)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(bottom = 10.dp),
+                    .padding(bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -456,78 +464,88 @@ fun GameScreenWrapper(
                         Text("RELOADING...", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = MythicGold)
                         LinearProgressIndicator(
                             progress = { hudState.reloadProgress },
-                            modifier = Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                            modifier = Modifier.width(126.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
                             color = MythicGold,
                             trackColor = ArmorSurface
                         )
                     }
                 }
 
+                // Compact CODM-style HP Strip
                 Row(
+                    modifier = Modifier
+                        .width(248.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(VoidObsidian.copy(alpha = 0.70f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        color = VoidObsidian.copy(alpha = 0.80f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.2.dp, activeSkin.uiAccent.copy(alpha = 0.75f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.width(92.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("HP", fontFamily = JetBrainsMonoFamily, fontSize = 9.sp, color = TextSecondary)
-                                    Text(
-                                        "${hudState.hp}",
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 10.sp,
-                                        color = if (hudState.hp <= 30) CrimsonFire else TacticalGreen,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { (hudState.hp / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                                    color = if (hudState.hp <= 30) CrimsonFire else TacticalGreen,
-                                    trackColor = ArmorSurface
-                                )
-                            }
+                    Text("HP", fontFamily = JetBrainsMonoFamily, fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
+                    LinearProgressIndicator(
+                        progress = { (hudState.hp / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)),
+                        color = if (hudState.hp <= 30) CrimsonFire else Color(0xFFE8EDF5),
+                        trackColor = ArmorSurface
+                    )
+                    Text(
+                        "${hudState.hp}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = if (hudState.hp <= 30) CrimsonFire else TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "${hudState.ammoInMag} / ${hudState.reserveAmmo}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 13.sp,
-                                    color = if (hudState.ammoInMag <= 1) CrimsonFire else MythicGold,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${hudState.weapon.code} • ${activeSkin.skinName.uppercase()}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 9.sp,
-                                    color = activeSkin.uiAccent
-                                )
+                // Dual Weapon Dock (DL-Q33 + KRM-262) + Inspect Button
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WeaponSlotCard(
+                        code = "DL-Q33",
+                        sub = sniperSkin.skinName.uppercase(),
+                        isActive = hudState.weapon == WeaponType.SNIPER,
+                        ammoInMag = if (hudState.weapon == WeaponType.SNIPER) hudState.ammoInMag else null,
+                        reserveAmmo = if (hudState.weapon == WeaponType.SNIPER) hudState.reserveAmmo else null,
+                        accent = sniperSkin.uiAccent,
+                        onClick = {
+                            if (hudState.weapon != WeaponType.SNIPER) {
+                                viewModel.gameEngine.requestSwapWeapon()
                             }
-                        }
-                    }
+                        },
+                        modifier = Modifier.testTag("hud_slot_sniper")
+                    )
+
+                    WeaponSlotCard(
+                        code = "KRM-262",
+                        sub = shotgunSkin.skinName.uppercase(),
+                        isActive = hudState.weapon == WeaponType.SHOTGUN,
+                        ammoInMag = if (hudState.weapon == WeaponType.SHOTGUN) hudState.ammoInMag else null,
+                        reserveAmmo = if (hudState.weapon == WeaponType.SHOTGUN) hudState.reserveAmmo else null,
+                        accent = shotgunSkin.uiAccent,
+                        onClick = {
+                            if (hudState.weapon != WeaponType.SHOTGUN) {
+                                viewModel.gameEngine.requestSwapWeapon()
+                            }
+                        },
+                        modifier = Modifier.testTag("hud_slot_shotgun")
+                    )
 
                     // Weapon Inspect Button (48.dp touch target)
                     IconButton(
                         onClick = { viewModel.gameEngine.requestInspectWeapon() },
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(
-                                if (hudState.isInspecting) activeSkin.uiAccent.copy(alpha = 0.35f)
-                                else VoidObsidian.copy(alpha = 0.80f)
+                                if (hudState.isInspecting) activeSkin.uiAccent.copy(alpha = 0.38f)
+                                else Color(0x9910141C)
                             )
                             .border(
                                 width = 1.2.dp,
-                                color = if (hudState.isInspecting) MythicGold else activeSkin.uiAccent.copy(alpha = 0.75f),
-                                shape = RoundedCornerShape(10.dp)
+                                color = if (hudState.isInspecting) MythicGold else activeSkin.uiAccent.copy(alpha = 0.78f),
+                                shape = RoundedCornerShape(8.dp)
                             )
                             .testTag("hud_inspect_button")
                     ) {
@@ -551,6 +569,10 @@ fun GameScreenWrapper(
                 difficultyLabel = hudState.activeBotDifficulty.label,
                 activeWeapon = hudState.weapon,
                 activeSkin = settings.skinFor(hudState.weapon),
+                cameraPerspective = settings.cameraPerspective,
+                shoulderOffset = settings.tppShoulderOffset,
+                onTogglePerspective = { viewModel.togglePerspective() },
+                onSwapShoulder = { viewModel.swapTppShoulder() },
                 onSelectSkin = viewModel::selectWeaponSkin,
                 onResume = { viewModel.setPaused(false) },
                 onSettings = { viewModel.openSettings(AppScreen.IN_GAME) },
@@ -569,10 +591,71 @@ fun GameScreenWrapper(
 }
 
 @Composable
+private fun WeaponSlotCard(
+    code: String,
+    sub: String,
+    isActive: Boolean,
+    ammoInMag: Int?,
+    reserveAmmo: Int?,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .width(106.dp)
+            .height(48.dp)
+            .clickable { onClick() },
+        color = if (isActive) Color(0xBD151A24) else Color(0x880D1118),
+        border = BorderStroke(
+            width = if (isActive) 1.6.dp else 1.dp,
+            color = if (isActive) MythicGold else ArmorBorder.copy(alpha = 0.75f)
+        ),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = code,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isActive) TextPrimary else TextSecondary,
+                    maxLines = 1
+                )
+                Text(
+                    text = sub,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 8.sp,
+                    color = if (isActive) accent else TextMuted,
+                    maxLines = 1
+                )
+            }
+            if (isActive && ammoInMag != null && reserveAmmo != null) {
+                Text(
+                    text = "$ammoInMag/$reserveAmmo",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (ammoInMag <= 1) CrimsonFire else MythicGold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CustomizableCombatHud(
     settings: GameSettings,
     hudState: HudState,
-    gameEngine: GameEngine
+    gameEngine: GameEngine,
+    onTogglePerspective: () -> Unit
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -588,7 +671,7 @@ private fun CustomizableCombatHud(
 
         // 1. Virtual Movement Joystick
         val joyCfg = cfg(HudButtonId.JOYSTICK)
-        val joySizeDp = (118f * joyCfg.scale).dp
+        val joySizeDp = (122f * joyCfg.scale).dp
         val joySizePx = with(density) { joySizeDp.toPx() }
         VirtualJoystick(
             alpha = joyCfg.alpha,
@@ -603,25 +686,26 @@ private fun CustomizableCombatHud(
             onMove = { x, y -> gameEngine.setJoystick(x, y) }
         )
 
-        // Optional Left Fire Button
+        // Optional Left Fire Button (supports drag-aim while firing)
         if (settings.leftFireEnabled) {
             HoldActionButton(
                 label = "FIRE",
                 icon = Icons.Default.LocalFireDepartment,
                 color = CrimsonFire,
-                sizeDp = 62.dp,
-                alpha = 0.85f,
+                sizeDp = 64.dp,
+                alpha = 0.88f,
                 modifier = Modifier
                     .offset {
                         IntOffset((0.16f * widthPx - 80f).roundToInt(), (0.48f * heightPx - 80f).roundToInt())
                     },
-                onPressChanged = { held -> gameEngine.setFireHeld(held) }
+                onPressChanged = { held -> gameEngine.setFireHeld(held) },
+                onDragDelta = { dx, dy -> gameEngine.addLookDelta(-dx * 0.21f, -dy * 0.16f) }
             )
         }
 
-        // 2. Primary FIRE Button
+        // 2. Primary FIRE Button (CODM smoked-glass + drag-aim while holding)
         val fireCfg = cfg(HudButtonId.FIRE)
-        val fireDp = (74f * fireCfg.scale).dp
+        val fireDp = (76f * fireCfg.scale).dp
         val firePx = with(density) { fireDp.toPx() }
         HoldActionButton(
             label = "FIRE",
@@ -634,7 +718,8 @@ private fun CustomizableCombatHud(
                     IntOffset((fireCfg.xFraction * widthPx - firePx / 2f).roundToInt(), (fireCfg.yFraction * heightPx - firePx / 2f).roundToInt())
                 }
                 .testTag("hud_fire_button"),
-            onPressChanged = { held -> gameEngine.setFireHeld(held) }
+            onPressChanged = { held -> gameEngine.setFireHeld(held) },
+            onDragDelta = { dx, dy -> gameEngine.addLookDelta(-dx * 0.21f, -dy * 0.16f) }
         )
 
         // 3. ADS / SCOPE Button
@@ -644,7 +729,7 @@ private fun CustomizableCombatHud(
         TapActionButton(
             label = if (hudState.weapon == WeaponType.SNIPER) "SCOPE" else "ADS",
             icon = Icons.Default.GpsFixed,
-            color = if (hudState.isAds) MythicGold else VanguardBlue,
+            color = if (hudState.isAds) MythicGold else Color(0xFFE6EDF6),
             active = hudState.isAds,
             sizeDp = adsDp,
             alpha = adsCfg.alpha,
@@ -663,7 +748,7 @@ private fun CustomizableCombatHud(
         TapActionButton(
             label = "SLIDE",
             icon = Icons.Default.DirectionsRun,
-            color = if (hudState.isSliding) EmberOrange else MythicGold,
+            color = if (hudState.isSliding) EmberOrange else Color(0xFFE6EDF6),
             active = hudState.isSliding,
             sizeDp = slideDp,
             alpha = slideCfg.alpha,
@@ -682,7 +767,7 @@ private fun CustomizableCombatHud(
         TapActionButton(
             label = "JUMP",
             icon = Icons.Default.ArrowUpward,
-            color = TacticalGreen,
+            color = if (hudState.stance == Stance.AIRBORNE) TacticalGreen else Color(0xFFE6EDF6),
             active = hudState.stance == Stance.AIRBORNE,
             sizeDp = jumpDp,
             alpha = jumpCfg.alpha,
@@ -701,7 +786,7 @@ private fun CustomizableCombatHud(
         TapActionButton(
             label = "CROUCH",
             icon = Icons.Default.ArrowDownward,
-            color = if (hudState.stance == Stance.CROUCHING) MythicGold else TextSecondary,
+            color = if (hudState.stance == Stance.CROUCHING) MythicGold else Color(0xFFE6EDF6),
             active = hudState.stance == Stance.CROUCHING,
             sizeDp = crouchDp,
             alpha = crouchCfg.alpha,
@@ -720,7 +805,7 @@ private fun CustomizableCombatHud(
         TapActionButton(
             label = "RELOAD",
             icon = Icons.Default.Refresh,
-            color = TextPrimary,
+            color = if (hudState.isReloading) MythicGold else Color(0xFFE6EDF6),
             active = hudState.isReloading,
             sizeDp = reloadDp,
             alpha = reloadCfg.alpha,
@@ -734,10 +819,10 @@ private fun CustomizableCombatHud(
 
         // 8. SWAP Weapon Button (Sniper <-> Shotgun)
         val swapCfg = cfg(HudButtonId.SWAP)
-        val swapDp = (52f * swapCfg.scale).dp
+        val swapDp = (50f * swapCfg.scale).dp
         val swapPx = with(density) { swapDp.toPx() }
         TapActionButton(
-            label = if (hudState.weapon == WeaponType.SNIPER) "SHOTGUN" else "SNIPER",
+            label = "SWAP",
             icon = Icons.Default.SwapHoriz,
             color = MythicGold,
             active = false,
@@ -749,6 +834,26 @@ private fun CustomizableCombatHud(
                 }
                 .testTag("hud_swap_button"),
             onTap = { gameEngine.requestSwapWeapon() }
+        )
+
+        // 9. PERSPECTIVE Toggle Button (1P <-> 3P)
+        val perspCfg = cfg(HudButtonId.PERSPECTIVE)
+        val perspDp = (50f * perspCfg.scale).dp
+        val perspPx = with(density) { perspDp.toPx() }
+        val isTpp = settings.cameraPerspective == CameraPerspective.THIRD_PERSON
+        TapActionButton(
+            label = if (isTpp) "3P" else "1P",
+            icon = Icons.Default.Visibility,
+            color = if (isTpp) MythicGold else VanguardBlue,
+            active = isTpp,
+            sizeDp = perspDp,
+            alpha = perspCfg.alpha,
+            modifier = Modifier
+                .offset {
+                    IntOffset((perspCfg.xFraction * widthPx - perspPx / 2f).roundToInt(), (perspCfg.yFraction * heightPx - perspPx / 2f).roundToInt())
+                }
+                .testTag("hud_perspective_button"),
+            onTap = onTogglePerspective
         )
     }
 }
@@ -801,19 +906,50 @@ private fun VirtualJoystick(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.minDimension / 2f
+            // Smoked-glass outer housing
             drawCircle(
-                color = Color(0x660B0E14),
-                radius = r
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x4A1A2230), Color(0x88090C12)),
+                    center = center,
+                    radius = r
+                ),
+                radius = r * 0.92f
             )
             drawCircle(
-                color = Color(0xAA3A465C),
-                radius = r,
-                style = Stroke(width = 3f)
+                color = Color(0x99CBD5E1),
+                radius = r * 0.92f,
+                style = Stroke(width = 2.2f)
+            )
+            // Subtle cardinal ticks inside ring
+            drawLine(Color(0x38FFFFFF), Offset(center.x - r * 0.65f, center.y), Offset(center.x + r * 0.65f, center.y), strokeWidth = 1.4f)
+            drawLine(Color(0x38FFFFFF), Offset(center.x, center.y - r * 0.65f), Offset(center.x, center.y + r * 0.65f), strokeWidth = 1.4f)
+
+            // Tactical auto-sprint chevron at top edge
+            val chevronY = center.y - r * 0.98f
+            val chevColor = if (-knobOffsetY > r * 0.42f) MythicGold else Color(0xCCFFFFFF)
+            val p1 = Path().apply {
+                moveTo(center.x - 10f, chevronY + 8f)
+                lineTo(center.x, chevronY)
+                lineTo(center.x + 10f, chevronY + 8f)
+            }
+            drawPath(p1, color = chevColor, style = Stroke(width = 2.4f))
+
+            // Smoked translucent inner thumbstick cap
+            val knobCenter = Offset(center.x + knobOffsetX, center.y + knobOffsetY)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xF0FFFFFF), Color(0xAABFC9D6)),
+                    center = knobCenter,
+                    radius = r * 0.34f
+                ),
+                radius = r * 0.32f,
+                center = knobCenter
             )
             drawCircle(
-                color = MythicGold.copy(alpha = 0.85f),
-                radius = r * 0.36f,
-                center = Offset(center.x + knobOffsetX, center.y + knobOffsetY)
+                color = Color(0x55000000),
+                radius = r * 0.32f,
+                center = knobCenter,
+                style = Stroke(width = 2f)
             )
         }
     }
@@ -827,7 +963,8 @@ private fun HoldActionButton(
     sizeDp: androidx.compose.ui.unit.Dp,
     alpha: Float,
     modifier: Modifier = Modifier,
-    onPressChanged: (Boolean) -> Unit
+    onPressChanged: (Boolean) -> Unit,
+    onDragDelta: ((Float, Float) -> Unit)? = null
 ) {
     var pressed by remember { mutableStateOf(false) }
 
@@ -836,18 +973,36 @@ private fun HoldActionButton(
             .size(sizeDp)
             .alpha(alpha)
             .clip(CircleShape)
-            .background(if (pressed) color.copy(alpha = 0.88f) else color.copy(alpha = 0.34f))
-            .border(2.dp, color, CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = if (pressed) {
+                        listOf(color.copy(alpha = 0.85f), color.copy(alpha = 0.45f), Color(0xD810141C))
+                    } else {
+                        listOf(Color(0xA61D2430), Color(0xBD0D1118))
+                    }
+                )
+            )
+            .border(
+                width = if (pressed) 2.2.dp else 1.6.dp,
+                color = if (pressed) MythicGold else Color(0xD9E2E8F0),
+                shape = CircleShape
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
+                    var prev = down.position
                     pressed = true
                     onPressChanged(true)
                     while (true) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                         if (!ch.pressed) break
+                        val d = ch.position - prev
+                        prev = ch.position
+                        if (onDragDelta != null && (d.x != 0f || d.y != 0f)) {
+                            onDragDelta(d.x, d.y)
+                        }
                         ch.consume()
                     }
                     pressed = false
@@ -856,9 +1011,27 @@ private fun HoldActionButton(
             },
         contentAlignment = Alignment.Center
     ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+            drawCircle(
+                color = (if (pressed) MythicGold else color).copy(alpha = if (pressed) 0.72f else 0.32f),
+                radius = size.minDimension / 2f,
+                style = Stroke(width = 2.0f)
+            )
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(sizeDp * 0.42f))
-            Text(label, fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, color = TextPrimary, fontWeight = FontWeight.Bold)
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (pressed) Color.White else Color(0xFFF1F5F9),
+                modifier = Modifier.size(sizeDp * 0.44f)
+            )
+            Text(
+                label,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 8.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -879,8 +1052,20 @@ private fun TapActionButton(
             .size(sizeDp)
             .alpha(alpha)
             .clip(CircleShape)
-            .background(if (active) color.copy(alpha = 0.55f) else VoidObsidian.copy(alpha = 0.62f))
-            .border(1.8.dp, color, CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = if (active) {
+                        listOf(color.copy(alpha = 0.56f), Color(0xC8111620))
+                    } else {
+                        listOf(Color(0x961C222E), Color(0xB40C1017))
+                    }
+                )
+            )
+            .border(
+                width = if (active) 2.dp else 1.4.dp,
+                color = if (active) color else Color(0xCCE2E8F0),
+                shape = CircleShape
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -897,41 +1082,86 @@ private fun TapActionButton(
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = label, tint = if (active) TextPrimary else color, modifier = Modifier.size(sizeDp * 0.40f))
-            Text(label, fontFamily = JetBrainsMonoFamily, fontSize = 7.sp, color = TextPrimary)
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (active) Color.White else color,
+                modifier = Modifier.size(sizeDp * 0.40f)
+            )
+            Text(
+                label,
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 7.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
 
 @Composable
 private fun DynamicCrosshair(
+    weapon: WeaponType,
     spread: Float,
     enemyUnder: Boolean,
     hitmarkerAlpha: Float,
     hitmarkerHeadshot: Boolean,
+    lastHitDamage: Int,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(84.dp)) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val gap = 10f * spread
-        val tick = 10f
-        val color = if (enemyUnder) CrimsonFire else Color.White.copy(alpha = 0.9f)
+    Box(modifier = modifier.size(110.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val color = if (enemyUnder) CrimsonFire else Color.White.copy(alpha = 0.92f)
 
-        drawLine(color, Offset(cx - gap - tick, cy), Offset(cx - gap, cy), strokeWidth = 2.6f)
-        drawLine(color, Offset(cx + gap, cy), Offset(cx + gap + tick, cy), strokeWidth = 2.6f)
-        drawLine(color, Offset(cx, cy - gap - tick), Offset(cx, cy - gap), strokeWidth = 2.6f)
-        drawLine(color, Offset(cx, cy + gap), Offset(cx, cy + gap + tick), strokeWidth = 2.6f)
-        drawCircle(color, radius = 2.2f, center = Offset(cx, cy))
+            if (weapon == WeaponType.SHOTGUN) {
+                // CODM KRM-262 circular spread ring + cardinal ticks + center dot
+                val ringRadius = (18f + spread * 12f).coerceIn(18f, 44f)
+                drawCircle(
+                    color = color.copy(alpha = 0.82f),
+                    radius = ringRadius,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 2.4f)
+                )
+                val tick = 7f
+                drawLine(color, Offset(cx - ringRadius - tick, cy), Offset(cx - ringRadius + 2f, cy), strokeWidth = 2.2f)
+                drawLine(color, Offset(cx + ringRadius - 2f, cy), Offset(cx + ringRadius + tick, cy), strokeWidth = 2.2f)
+                drawLine(color, Offset(cx, cy - ringRadius - tick), Offset(cx, cy - ringRadius + 2f), strokeWidth = 2.2f)
+                drawLine(color, Offset(cx, cy + ringRadius - 2f), Offset(cx, cy + ringRadius + tick), strokeWidth = 2.2f)
+                drawCircle(color, radius = 2.4f, center = Offset(cx, cy))
+            } else {
+                val gap = (8f * spread).coerceIn(6f, 28f)
+                val tick = 10f
+                drawLine(color, Offset(cx - gap - tick, cy), Offset(cx - gap, cy), strokeWidth = 2.5f)
+                drawLine(color, Offset(cx + gap, cy), Offset(cx + gap + tick, cy), strokeWidth = 2.5f)
+                drawLine(color, Offset(cx, cy - gap - tick), Offset(cx, cy - gap), strokeWidth = 2.5f)
+                drawLine(color, Offset(cx, cy + gap), Offset(cx, cy + gap + tick), strokeWidth = 2.5f)
+                drawCircle(color, radius = 2.2f, center = Offset(cx, cy))
+            }
 
-        if (hitmarkerAlpha > 0.01f) {
-            val hc = (if (hitmarkerHeadshot) MythicGold else Color.White).copy(alpha = hitmarkerAlpha)
-            val d1 = 7f
-            val d2 = 17f
-            drawLine(hc, Offset(cx - d2, cy - d2), Offset(cx - d1, cy - d1), strokeWidth = 3.5f)
-            drawLine(hc, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), strokeWidth = 3.5f)
-            drawLine(hc, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), strokeWidth = 3.5f)
-            drawLine(hc, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), strokeWidth = 3.5f)
+            if (hitmarkerAlpha > 0.01f) {
+                val hc = (if (hitmarkerHeadshot) MythicGold else Color.White).copy(alpha = hitmarkerAlpha)
+                val d1 = 7f
+                val d2 = 18f
+                drawLine(hc, Offset(cx - d2, cy - d2), Offset(cx - d1, cy - d1), strokeWidth = 3.6f)
+                drawLine(hc, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), strokeWidth = 3.6f)
+                drawLine(hc, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), strokeWidth = 3.6f)
+                drawLine(hc, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), strokeWidth = 3.6f)
+            }
+        }
+
+        if (hitmarkerAlpha > 0.05f && lastHitDamage > 0) {
+            Text(
+                text = "-$lastHitDamage",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = (if (hitmarkerHeadshot) MythicGold else CrimsonFire).copy(alpha = hitmarkerAlpha),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(x = 26.dp, y = (-20).dp)
+            )
         }
     }
 }
@@ -940,18 +1170,33 @@ private fun DynamicCrosshair(
 private fun HitmarkerOnly(
     alpha: Float,
     isHeadshot: Boolean,
+    lastHitDamage: Int,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(64.dp)) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val hc = (if (isHeadshot) MythicGold else Color.White).copy(alpha = alpha)
-        val d1 = 7f
-        val d2 = 18f
-        drawLine(hc, Offset(cx - d2, cy - d2), Offset(cx - d1, cy - d1), strokeWidth = 3.8f)
-        drawLine(hc, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), strokeWidth = 3.8f)
-        drawLine(hc, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), strokeWidth = 3.8f)
-        drawLine(hc, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), strokeWidth = 3.8f)
+    Box(modifier = modifier.size(92.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val hc = (if (isHeadshot) MythicGold else Color.White).copy(alpha = alpha)
+            val d1 = 7f
+            val d2 = 19f
+            drawLine(hc, Offset(cx - d2, cy - d2), Offset(cx - d1, cy - d1), strokeWidth = 3.8f)
+            drawLine(hc, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), strokeWidth = 3.8f)
+            drawLine(hc, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), strokeWidth = 3.8f)
+            drawLine(hc, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), strokeWidth = 3.8f)
+        }
+        if (alpha > 0.05f && lastHitDamage > 0) {
+            Text(
+                text = "-$lastHitDamage",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = (if (isHeadshot) MythicGold else CrimsonFire).copy(alpha = alpha),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(x = 26.dp, y = (-20).dp)
+            )
+        }
     }
 }
 
@@ -1199,12 +1444,17 @@ private fun PauseOverlay(
     difficultyLabel: String,
     activeWeapon: WeaponType,
     activeSkin: WeaponSkin,
+    cameraPerspective: CameraPerspective,
+    shoulderOffset: Float,
+    onTogglePerspective: () -> Unit,
+    onSwapShoulder: () -> Unit,
     onSelectSkin: (WeaponSkin) -> Unit,
     onResume: () -> Unit,
     onSettings: () -> Unit,
     onQuit: () -> Unit
 ) {
     val skins = remember(activeWeapon) { WeaponSkin.forWeapon(activeWeapon) }
+    val isTpp = cameraPerspective == CameraPerspective.THIRD_PERSON
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1212,18 +1462,58 @@ private fun PauseOverlay(
         contentAlignment = Alignment.Center
     ) {
         Card(
-            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(0.88f),
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.90f),
             colors = CardDefaults.cardColors(containerColor = TacticalSlate),
             border = BorderStroke(1.5.dp, ArmorBorder),
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("MATCH PAUSED", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
-                Text("SANITARIUM 5V5 • BOTS: ${difficultyLabel.uppercase()}", fontFamily = JetBrainsMonoFamily, fontSize = 11.sp, color = MythicGold)
+                Text(
+                    "SANITARIUM 5V5 • BOTS: ${difficultyLabel.uppercase()} • ${cameraPerspective.label}",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 11.sp,
+                    color = MythicGold
+                )
+
+                // Quick 1P/3P & Shoulder toggle row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onTogglePerspective,
+                        modifier = Modifier.weight(1f).height(44.dp).testTag("pause_toggle_perspective"),
+                        border = BorderStroke(1.2.dp, if (isTpp) MythicGold else VanguardBlue)
+                    ) {
+                        Text(
+                            if (isTpp) "VIEW: 3RD PERSON" else "VIEW: 1ST PERSON",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 10.sp,
+                            color = if (isTpp) MythicGold else VanguardBlue
+                        )
+                    }
+                    if (isTpp) {
+                        OutlinedButton(
+                            onClick = onSwapShoulder,
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("pause_swap_shoulder"),
+                            border = BorderStroke(1.2.dp, ArmorBorder)
+                        ) {
+                            Text(
+                                if (shoulderOffset >= 0f) "SHOULDER: RIGHT" else "SHOULDER: LEFT",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
 
                 // Mid-match skin selector for instant 3D gun preview
                 Text(
@@ -1272,7 +1562,7 @@ private fun PauseOverlay(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(1.dp, MythicGold)
                 ) {
-                    Text("SENSITIVITY / GYRO / HUD / 165 FPS", style = MaterialTheme.typography.labelLarge, color = MythicGold)
+                    Text("CAMERA / SENS / HUD / 165 FPS", style = MaterialTheme.typography.labelLarge, color = MythicGold)
                 }
                 OutlinedButton(
                     onClick = onQuit,

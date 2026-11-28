@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.CameraPerspective
 import com.example.model.GameSettings
 import com.example.model.GraphicsQuality
 import com.example.model.GyroMode
@@ -37,6 +38,11 @@ class SettingsRepository(private val context: Context) {
         val TARGET_FPS = intPreferencesKey("target_fps")
         val FOV = floatPreferencesKey("fov")
         val VIEWMODEL_FOV = floatPreferencesKey("viewmodel_fov")
+        val CAMERA_PERSPECTIVE = stringPreferencesKey("camera_perspective")
+        val TPP_DISTANCE = floatPreferencesKey("tpp_distance")
+        val TPP_SHOULDER = floatPreferencesKey("tpp_shoulder")
+        val TPP_HEIGHT = floatPreferencesKey("tpp_height")
+        val AIM_ASSIST = booleanPreferencesKey("aim_assist")
         val SHOW_FPS = booleanPreferencesKey("show_fps")
         val DYNAMIC_SHADOWS = booleanPreferencesKey("dynamic_shadows")
         val MUZZLE_PARTICLES = booleanPreferencesKey("muzzle_particles")
@@ -78,6 +84,13 @@ class SettingsRepository(private val context: Context) {
             targetFps = prefs[Keys.TARGET_FPS] ?: 60,
             fovDegrees = prefs[Keys.FOV] ?: 82f,
             viewmodelFovDegrees = prefs[Keys.VIEWMODEL_FOV] ?: 74f,
+            cameraPerspective = prefs[Keys.CAMERA_PERSPECTIVE]?.let {
+                runCatching { CameraPerspective.valueOf(it) }.getOrNull()
+            } ?: CameraPerspective.FIRST_PERSON,
+            tppDistance = prefs[Keys.TPP_DISTANCE] ?: 2.95f,
+            tppShoulderOffset = prefs[Keys.TPP_SHOULDER] ?: 0.56f,
+            tppHeightOffset = prefs[Keys.TPP_HEIGHT] ?: 0.26f,
+            aimAssistEnabled = prefs[Keys.AIM_ASSIST] ?: true,
             showFps = prefs[Keys.SHOW_FPS] ?: true,
             dynamicShadows = prefs[Keys.DYNAMIC_SHADOWS] ?: true,
             muzzleParticles = prefs[Keys.MUZZLE_PARTICLES] ?: true,
@@ -107,6 +120,11 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.TARGET_FPS] = settings.targetFps
             prefs[Keys.FOV] = settings.fovDegrees
             prefs[Keys.VIEWMODEL_FOV] = settings.viewmodelFovDegrees
+            prefs[Keys.CAMERA_PERSPECTIVE] = settings.cameraPerspective.name
+            prefs[Keys.TPP_DISTANCE] = settings.tppDistance
+            prefs[Keys.TPP_SHOULDER] = settings.tppShoulderOffset
+            prefs[Keys.TPP_HEIGHT] = settings.tppHeightOffset
+            prefs[Keys.AIM_ASSIST] = settings.aimAssistEnabled
             prefs[Keys.SHOW_FPS] = settings.showFps
             prefs[Keys.DYNAMIC_SHADOWS] = settings.dynamicShadows
             prefs[Keys.MUZZLE_PARTICLES] = settings.muzzleParticles

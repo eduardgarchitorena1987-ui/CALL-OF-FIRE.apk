@@ -25,6 +25,44 @@ object TextureGenerator {
         }
     }
 
+    fun loadSoldierArmorTexture(): Int {
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rng = Random(4049)
+
+        // Charcoal-olive tactical Kevlar weave
+        canvas.drawColor(Color.rgb(52, 56, 52))
+        paint.strokeWidth = 2f
+        for (y in 0 until size step 6) {
+            for (x in 0 until size step 6) {
+                val shade = rng.nextInt(-10, 12)
+                paint.color = Color.rgb(
+                    (50 + shade).coerceIn(24, 90),
+                    (54 + shade).coerceIn(26, 94),
+                    (50 + shade).coerceIn(24, 90)
+                )
+                canvas.drawRect(x.toFloat(), y.toFloat(), x + 4f, y + 4f, paint)
+            }
+        }
+        // Digital multi-cam tactical patches & MOLLE webbing lines
+        for (i in 0 until 44) {
+            paint.color = if (i % 2 == 0) Color.argb(65, 34, 38, 34) else Color.argb(55, 78, 76, 62)
+            val cx = rng.nextFloat() * size
+            val cy = rng.nextFloat() * size
+            canvas.drawRect(cx, cy, cx + rng.nextFloat() * 32f + 10f, cy + rng.nextFloat() * 18f + 8f, paint)
+        }
+        paint.color = Color.argb(120, 24, 26, 28)
+        paint.strokeWidth = 3f
+        for (y in 24 until size step 32) {
+            canvas.drawLine(0f, y.toFloat(), size.toFloat(), y.toFloat(), paint)
+        }
+        val id = uploadTexture(bmp, repeat = true)
+        bmp.recycle()
+        return id
+    }
+
     fun loadAllWeaponSkinTextures(): Map<WeaponSkin, Int> {
         return WeaponSkin.entries.associateWith { skin ->
             val bmp = generateWeaponSkinBitmap(skin)
@@ -146,20 +184,22 @@ object TextureGenerator {
 
         when (material) {
             MapMaterial.CONCRETE_WALL -> {
-                canvas.drawColor(Color.rgb(92, 96, 94))
-                // Weathered concrete blotches & vertical stains
-                for (i in 0 until 450) {
-                    val v = rng.nextInt(70, 118)
-                    paint.color = Color.argb(42, v, v + 2, v)
-                    val x = rng.nextFloat() * size
-                    val y = rng.nextFloat() * size
-                    val r = rng.nextFloat() * 18f + 4f
-                    canvas.drawCircle(x, y, r, paint)
+                canvas.drawColor(Color.rgb(128, 130, 126))
+                // Sunlit weathered concrete variation & rain streaks
+                for (i in 0 until 520) {
+                    val v = rng.nextInt(98, 152)
+                    paint.color = Color.argb(46, v, v + 1, v - 2)
+                    canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 18f + 4f, paint)
                 }
-                // Peeling paint / cracks
-                paint.color = Color.argb(110, 42, 46, 44)
+                for (x in 0 until size step 18) {
+                    paint.color = Color.argb(26, 62, 64, 58)
+                    paint.strokeWidth = rng.nextFloat() * 4f + 1.5f
+                    canvas.drawLine(x.toFloat(), 0f, x + (rng.nextFloat() - 0.5f) * 8f, size.toFloat(), paint)
+                }
+                // Cracks & architectural panel seams
+                paint.color = Color.argb(115, 48, 50, 48)
                 paint.strokeWidth = 2f
-                for (i in 0 until 14) {
+                for (i in 0 until 16) {
                     var cx = rng.nextFloat() * size
                     var cy = rng.nextFloat() * size
                     for (s in 0 until 5) {
@@ -170,109 +210,113 @@ object TextureGenerator {
                         cy = ny
                     }
                 }
-                // Panel seam lines
-                paint.color = Color.argb(80, 35, 38, 38)
-                paint.strokeWidth = 3f
+                paint.color = Color.argb(95, 40, 42, 42)
+                paint.strokeWidth = 3.2f
                 canvas.drawLine(0f, 128f, 256f, 128f, paint)
                 canvas.drawLine(128f, 0f, 128f, 256f, paint)
             }
 
             MapMaterial.HOSPITAL_TILE -> {
-                canvas.drawColor(Color.rgb(126, 134, 128))
+                canvas.drawColor(Color.rgb(154, 160, 152))
                 val step = 32
                 for (y in 0 until size step step) {
                     for (x in 0 until size step step) {
                         val shade = rng.nextInt(-14, 14)
-                        val greenish = rng.nextInt(0, 10)
                         paint.color = Color.rgb(
-                            (124 + shade).coerceIn(60, 180),
-                            (134 + shade + greenish).coerceIn(65, 190),
-                            (126 + shade).coerceIn(60, 180)
+                            (152 + shade).coerceIn(90, 205),
+                            (160 + shade + rng.nextInt(0, 8)).coerceIn(95, 212),
+                            (150 + shade).coerceIn(90, 200)
                         )
                         canvas.drawRect(x + 1f, y + 1f, x + step - 1f, y + step - 1f, paint)
                     }
                 }
-                // Grimy grout lines & mildew stains
-                paint.color = Color.argb(135, 48, 52, 46)
+                paint.color = Color.argb(145, 58, 62, 56)
                 paint.strokeWidth = 2f
                 for (i in 0..size step step) {
                     canvas.drawLine(i.toFloat(), 0f, i.toFloat(), size.toFloat(), paint)
                     canvas.drawLine(0f, i.toFloat(), size.toFloat(), i.toFloat(), paint)
                 }
-                for (i in 0 until 120) {
-                    paint.color = Color.argb(38, 56, 62, 42)
+                for (i in 0 until 110) {
+                    paint.color = Color.argb(34, 68, 72, 54)
                     canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 14f + 4f, paint)
                 }
             }
 
             MapMaterial.ASPHALT_GROUND -> {
-                canvas.drawColor(Color.rgb(54, 58, 62))
-                for (i in 0 until 1600) {
-                    val v = rng.nextInt(34, 88)
-                    paint.color = Color.rgb(v, v + 2, v + 4)
-                    val x = rng.nextFloat() * size
-                    val y = rng.nextFloat() * size
-                    canvas.drawRect(x, y, x + 2.5f, y + 2.5f, paint)
+                canvas.drawColor(Color.rgb(88, 90, 92))
+                for (i in 0 until 2000) {
+                    val v = rng.nextInt(64, 118)
+                    paint.color = Color.rgb(v, v + 1, v + 2)
+                    canvas.drawRect(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * size + 2.5f, rng.nextFloat() * size + 2.5f, paint)
                 }
-                // Faint courtyard moss & cracks
-                for (i in 0 until 70) {
-                    paint.color = Color.argb(40, 48, 68, 44)
-                    canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 16f + 4f, paint)
+                // Tire marks & courtyard grit
+                for (i in 0 until 75) {
+                    paint.color = Color.argb(32, 54, 58, 48)
+                    canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 18f + 4f, paint)
                 }
             }
 
             MapMaterial.WOOD_CRATE -> {
-                canvas.drawColor(Color.rgb(112, 82, 48))
+                canvas.drawColor(Color.rgb(138, 102, 62))
                 for (i in 0 until 64) {
-                    paint.color = Color.argb(45, 72, 48, 26)
+                    paint.color = Color.argb(50, 84, 56, 30)
                     val y = i * 4f
                     canvas.drawLine(0f, y, 256f, y + rng.nextFloat() * 3f, paint)
                 }
-                // Military crate border & cross brace
-                paint.color = Color.rgb(78, 54, 30)
+                paint.color = Color.rgb(92, 64, 34)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 18f
                 canvas.drawRect(9f, 9f, 247f, 247f, paint)
                 paint.strokeWidth = 12f
                 canvas.drawLine(16f, 16f, 240f, 240f, paint)
+                canvas.drawLine(240f, 16f, 16f, 240f, paint)
                 paint.style = Paint.Style.FILL
+                // Military stencil mark
+                paint.color = Color.argb(120, 32, 30, 26)
+                canvas.drawRect(92f, 114f, 164f, 142f, paint)
             }
 
             MapMaterial.RUSTED_METAL -> {
-                canvas.drawColor(Color.rgb(66, 70, 76))
-                for (i in 0 until 320) {
+                canvas.drawColor(Color.rgb(90, 98, 108))
+                for (i in 0 until 340) {
                     val rust = rng.nextBoolean()
-                    paint.color = if (rust) Color.argb(55, 118, 56, 32) else Color.argb(45, 90, 96, 102)
+                    paint.color = if (rust) Color.argb(56, 138, 72, 42) else Color.argb(46, 118, 126, 134)
                     canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 14f + 3f, paint)
                 }
-                paint.color = Color.argb(110, 32, 34, 38)
+                // Corrugated container ribs
+                paint.color = Color.argb(72, 42, 48, 54)
+                paint.strokeWidth = 5f
+                for (x in 16 until size step 24) {
+                    canvas.drawLine(x.toFloat(), 0f, x.toFloat(), size.toFloat(), paint)
+                }
+                paint.color = Color.argb(125, 36, 40, 44)
                 paint.strokeWidth = 3f
                 canvas.drawRect(4f, 4f, 252f, 252f, paint)
             }
 
             MapMaterial.DARK_ROOF -> {
-                canvas.drawColor(Color.rgb(38, 41, 46))
+                canvas.drawColor(Color.rgb(54, 58, 64))
                 for (i in 0 until 240) {
-                    val v = rng.nextInt(26, 56)
+                    val v = rng.nextInt(40, 74)
                     paint.color = Color.argb(65, v, v, v + 4)
                     canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 16f + 4f, paint)
                 }
             }
 
             MapMaterial.MEDICAL_BED -> {
-                canvas.drawColor(Color.rgb(138, 144, 146))
-                paint.color = Color.rgb(86, 40, 40)
+                canvas.drawColor(Color.rgb(162, 168, 170))
+                paint.color = Color.rgb(112, 46, 46)
                 canvas.drawRect(0f, 0f, 256f, 36f, paint)
                 for (i in 0 until 150) {
-                    paint.color = Color.argb(35, 92, 96, 98)
+                    paint.color = Color.argb(35, 102, 106, 108)
                     canvas.drawCircle(rng.nextFloat() * size, rng.nextFloat() * size, rng.nextFloat() * 10f + 2f, paint)
                 }
             }
 
             MapMaterial.SANDBAG -> {
-                canvas.drawColor(Color.rgb(122, 110, 82))
+                canvas.drawColor(Color.rgb(148, 134, 102))
                 for (y in 0 until size step 32) {
-                    paint.color = Color.argb(90, 68, 58, 40)
+                    paint.color = Color.argb(95, 76, 66, 46)
                     paint.strokeWidth = 3f
                     canvas.drawLine(0f, y.toFloat(), 256f, y.toFloat(), paint)
                     val offset = if ((y / 32) % 2 == 0) 0 else 32

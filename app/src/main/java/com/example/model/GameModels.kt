@@ -39,14 +39,14 @@ enum class WeaponType(
         reserveAmmo = 30,
         fireIntervalSec = 1.05f,
         reloadDurationSec = 2.0f,
-        baseDamage = 115,
+        baseDamage = 120,
         headshotMultiplier = 2.4f,
         pellets = 1,
-        hipSpreadRad = 0.085f,
-        adsSpreadRad = 0.0006f,
+        hipSpreadRad = 0.020f,
+        adsSpreadRad = 0.0004f,
         adsFovDeg = 22f,
-        recoilPitchDeg = 4.6f,
-        recoilYawDeg = 0.9f,
+        recoilPitchDeg = 4.2f,
+        recoilYawDeg = 0.8f,
         maxRange = 140f,
         statDamage = 0.96f,
         statRange = 0.98f,
@@ -62,17 +62,17 @@ enum class WeaponType(
         reserveAmmo = 40,
         fireIntervalSec = 0.72f,
         reloadDurationSec = 1.75f,
-        baseDamage = 24,
+        baseDamage = 26,
         headshotMultiplier = 1.65f,
-        pellets = 8,
-        hipSpreadRad = 0.068f,
-        adsSpreadRad = 0.042f,
+        pellets = 10,
+        hipSpreadRad = 0.048f,
+        adsSpreadRad = 0.026f,
         adsFovDeg = 56f,
-        recoilPitchDeg = 3.4f,
-        recoilYawDeg = 1.4f,
-        maxRange = 28f,
+        recoilPitchDeg = 3.1f,
+        recoilYawDeg = 1.2f,
+        maxRange = 34f,
         statDamage = 0.92f,
-        statRange = 0.32f,
+        statRange = 0.36f,
         statFireRate = 0.52f,
         statMobility = 0.88f,
         statControl = 0.78f
@@ -273,6 +273,11 @@ enum class GraphicsQuality(
     ULTRA("Ultra", 1.0f, 96, true, true, true)
 }
 
+enum class CameraPerspective(val label: String) {
+    FIRST_PERSON("1ST PERSON"),
+    THIRD_PERSON("3RD PERSON")
+}
+
 enum class GyroMode(val label: String) {
     OFF("Off"),
     ADS_ONLY("ADS Only"),
@@ -293,7 +298,8 @@ enum class HudButtonId(
     JUMP("Jump", 0.90f, 0.45f, 0.92f, 0.85f),
     CROUCH("Crouch", 0.62f, 0.83f, 0.88f, 0.82f),
     RELOAD("Reload", 0.84f, 0.28f, 0.85f, 0.82f),
-    SWAP("Weapon Swap", 0.50f, 0.87f, 0.95f, 0.88f)
+    SWAP("Weapon Swap", 0.50f, 0.87f, 0.95f, 0.88f),
+    PERSPECTIVE("1P / 3P", 0.22f, 0.22f, 0.85f, 0.85f)
 }
 
 data class HudButtonConfig(
@@ -320,6 +326,11 @@ data class GameSettings(
     val targetFps: Int = 60,
     val fovDegrees: Float = 82f,
     val viewmodelFovDegrees: Float = 74f,
+    val cameraPerspective: CameraPerspective = CameraPerspective.FIRST_PERSON,
+    val tppDistance: Float = 2.95f,
+    val tppShoulderOffset: Float = 0.56f,
+    val tppHeightOffset: Float = 0.26f,
+    val aimAssistEnabled: Boolean = true,
     val showFps: Boolean = true,
     val dynamicShadows: Boolean = true,
     val muzzleParticles: Boolean = true,
@@ -392,6 +403,15 @@ data class ParticleSnapshot(
     val maxLife: Float
 )
 
+data class KillEffectSnapshot(
+    val pos: Vec3,
+    val colorR: Float,
+    val colorG: Float,
+    val colorB: Float,
+    val life: Float,
+    val maxLife: Float
+)
+
 data class KillFeedEntry(
     val id: Long,
     val killerName: String,
@@ -419,6 +439,7 @@ data class HudState(
     val respawnSeconds: Float = 0f,
     val hitmarkerAlpha: Float = 0f,
     val hitmarkerIsHeadshot: Boolean = false,
+    val lastHitDamage: Int = 0,
     val damageFlashAlpha: Float = 0f,
     val crosshairSpread: Float = 1f,
     val enemyUnderCrosshair: Boolean = false,
@@ -432,6 +453,7 @@ data class HudState(
     val killBannerText: String? = null,
     val killBannerAlpha: Float = 0f,
     val isInspecting: Boolean = false,
+    val cameraPerspective: CameraPerspective = CameraPerspective.FIRST_PERSON,
     val killFeed: List<KillFeedEntry> = emptyList(),
     val scoreboard: List<CombatantSnapshot> = emptyList(),
     val minimapEntities: List<CombatantSnapshot> = emptyList(),

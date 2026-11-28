@@ -3,9 +3,11 @@ package com.example.engine
 import com.example.audio.TacticalAudioEngine
 import com.example.map.SanitariumMap
 import com.example.model.BotDifficulty
+import com.example.model.CameraPerspective
 import com.example.model.CombatantSnapshot
 import com.example.model.GameSettings
 import com.example.model.HudState
+import com.example.model.KillEffectSnapshot
 import com.example.model.KillFeedEntry
 import com.example.model.LobbySlot
 import com.example.model.MatchMode
@@ -114,6 +116,7 @@ class GameEngine(
     private val combatants = ArrayList<Combatant>(10)
     private val tracers = ArrayList<TracerSnapshot>(32)
     private val particles = ArrayList<ParticleSnapshot>(96)
+    private val killEffects = ArrayList<KillEffectSnapshot>(16)
     private val killFeed = ArrayList<KillFeedEntry>(6)
     private var nextKillFeedId = 1L
 
@@ -129,6 +132,7 @@ class GameEngine(
 
     private var hitmarkerTimer = 0f
     private var hitmarkerHeadshot = false
+    private var lastHitDamage = 0
     private var damageFlashTimer = 0f
     private var inspectTimer = 0f
     private var killBannerText: String? = null
@@ -241,6 +245,7 @@ class GameEngine(
         combatants.clear()
         tracers.clear()
         particles.clear()
+        killEffects.clear()
         killFeed.clear()
         blueScore = 0
         redScore = 0
@@ -248,6 +253,7 @@ class GameEngine(
         matchEnded = false
         winningTeam = null
         hitmarkerTimer = 0f
+        lastHitDamage = 0
         damageFlashTimer = 0f
     }
 
@@ -272,7 +278,7 @@ class GameEngine(
         c.pitchDeg = 0f
         c.hp = c.maxHp
         c.alive = true
-        c.spawnProtection = 1.6f
+        c.spawnProtection = 0.45f
         c.timeSinceDamaged = 10f
         c.stance = Stance.STANDING
         c.eyeHeight = Stance.STANDING.eyeHeight
@@ -347,6 +353,30 @@ class GameEngine(
             inspectTimer = 2.4f
             val isSniper = combatants.getOrNull(localPlayerId)?.activeWeapon != WeaponType.SHOTGUN
             audio.playInspect(isSniper)
+        }
+    }
+
+    internal fun setCombatantPoseForTest(
+        id: Int,
+        x: Float,
+        y: Float,
+        z: Float,
+        yawDeg: Float,
+        pitchDeg: Float,
+        clearProtection: Boolean = true
+    ) {
+        synchronized(lock) {
+            combatants.firstOrNull { it.id == id }?.let { c ->
+                c.x = x
+                c.y = y
+                c.z = z
+                c.vx = 0f
+                c.vy = 0f
+                c.vz = 0f
+                c.yawDeg = yawDeg
+                c.pitchDeg = pitchDeg
+                if (clearProtection) c.spawnProtection = 0f
+            }
         }
     }
 
@@ -642,38 +672,73 @@ class GameEngine(
         shooter.fireCooldown = w.fireIntervalSec
         shooter.muzzleFlashTimer = 0.085f
         shooter.viewmodelKick = 1.0f
+        shooter.spawnProtection = 0f
+
+        val wasScopedSniper = (w == WeaponType.SNIPER && shooter.isAds)
+        val swayYaw = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) sin(breathPhase) * 0.22f else 0f
+        val swayPitch = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) cos(breathPhase * 0.7f) * 0.18f else 0f
+
+        // Compute aim direction BEFORE applying this shot's recoil kick so bullets hit dead-center on the crosshair
+        val camDir = directionFromAngles(
+            shooter.yawDeg + shooter.recoilYawOffset + swayYaw,
+            (shooter.pitchDeg + shooter.recoilPitchOffset + swayPitch).coerceIn(-85f, 85f)
+        )
+        val origin = Vec3(shooter.x, shooter.y + shooter.eyeHeight, shooter.z)
+
+        val useTppCrosshair = shooter.isLocalPlayer &&
+            settings.cameraPerspective == CameraPerspective.THIRD_PERSON &&
+            !(w == WeaponType.SNIPER && shooter.adsBlend > 0.72f)
+
+        var aimDir = if (useTppCrosshair) {
+            val camPos = computeTppCameraPos(shooter, bobY = 0f)
+            val wallHit = SanitariumMap.raycast(camPos, camDir, w.maxRange)
+            val wallDist = wallHit?.distance ?: w.maxRange
+            val enemyHit = raycastCombatants(shooter, camPos, camDir, wallDist)
+            val targetPoint = when {
+                enemyHit != null -> camPos + camDir * enemyHit.second
+                wallHit != null -> wallHit.point
+                else -> camPos + camDir * w.maxRange
+            }
+            val toTarget = targetPoint - origin
+            if (toTarget.lengthSq() > 0.25f) toTarget.normalized() else camDir
+        } else {
+            camDir
+        }
+
+        if (shooter.isLocalPlayer && settings.aimAssistEnabled) {
+            val coneCos = if (w == WeaponType.SNIPER) 0.9994f else 0.9988f // ~2.0° Sniper / ~2.8° Shotgun subtle magnetism
+            aimDir = applyAimAssist(shooter, origin, aimDir, w.maxRange, coneCos)
+        }
 
         if (shooter.isLocalPlayer) {
             inspectTimer = 0f
             if (w == WeaponType.SNIPER) audio.playSniperShot() else audio.playShotgunBlast()
             shooter.recoilPitchOffset += w.recoilPitchDeg
             shooter.recoilYawOffset += (rng.nextFloat() - 0.5f) * w.recoilYawDeg * 2f
-            // Brief unscope on bolt-action sniper cycle like Call of Duty
-            if (w == WeaponType.SNIPER && shooter.isAds) {
+            if (wasScopedSniper) {
                 input.adsActive = false
             }
         }
 
-        val origin = Vec3(shooter.x, shooter.y + shooter.eyeHeight, shooter.z)
-        val swayYaw = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) sin(breathPhase) * 0.25f else 0f
-        val swayPitch = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) cos(breathPhase * 0.7f) * 0.22f else 0f
-        val baseDir = directionFromAngles(
-            shooter.yawDeg + shooter.recoilYawOffset + swayYaw,
-            shooter.pitchDeg + shooter.recoilPitchOffset + swayPitch
-        )
-
         if (!authoritative) {
-            onLocalShotEvent?.invoke(w, origin, baseDir)
+            onLocalShotEvent?.invoke(w, origin, aimDir)
             if (shooter.ammoInMag == 0 && shooter.reserveAmmo > 0) tryStartReload(shooter)
             return
         }
 
         val spread = computeSpreadRad(shooter)
-        var anyHit = false
+        var totalDamage = 0
         var anyHeadshot = false
 
+        val yawRad = Math.toRadians(shooter.yawDeg.toDouble()).toFloat()
+        val tracerStart = Vec3(
+            shooter.x - cos(yawRad) * 0.14f,
+            shooter.y + shooter.eyeHeight - 0.09f,
+            shooter.z + sin(yawRad) * 0.14f
+        ) + aimDir * 0.55f
+
         for (pellet in 0 until w.pellets) {
-            val dir = perturbDirection(baseDir, spread)
+            val dir = perturbDirection(aimDir, spread)
             val wallHit = SanitariumMap.raycast(origin, dir, w.maxRange)
             val wallDist = wallHit?.distance ?: w.maxRange
 
@@ -681,30 +746,32 @@ class GameEngine(
             if (playerHit != null) {
                 val (victim, dist, isHeadshot) = playerHit
                 val endPt = origin + dir * dist
-                spawnTracer(origin + Vec3(0f, -0.08f, 0f) + dir * 0.6f, endPt, w == WeaponType.SNIPER)
+                spawnTracer(tracerStart, endPt, w == WeaponType.SNIPER)
                 spawnImpactSparks(endPt, isBlood = true)
 
                 val falloff = if (w == WeaponType.SHOTGUN) {
-                    (1f - ((dist - 7f).coerceAtLeast(0f) / 21f) * 0.78f).coerceIn(0.22f, 1f)
+                    (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
                 } else {
                     1f
                 }
-                val dmg = (w.baseDamage * falloff * (if (isHeadshot) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(4)
-                applyDamage(shooter, victim, dmg, w, isHeadshot)
-                anyHit = true
-                if (isHeadshot) anyHeadshot = true
+                val dmg = (w.baseDamage * falloff * (if (isHeadshot) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(6)
+                if (applyDamage(shooter, victim, dmg, w, isHeadshot)) {
+                    totalDamage += dmg
+                    if (isHeadshot) anyHeadshot = true
+                }
             } else {
                 val endPt = origin + dir * wallDist
-                spawnTracer(origin + Vec3(0f, -0.08f, 0f) + dir * 0.6f, endPt, w == WeaponType.SNIPER)
+                spawnTracer(tracerStart, endPt, w == WeaponType.SNIPER)
                 if (wallHit != null) {
                     spawnImpactSparks(endPt, isBlood = false)
                 }
             }
         }
 
-        if (shooter.isLocalPlayer && anyHit) {
-            hitmarkerTimer = 0.24f
+        if (shooter.isLocalPlayer && totalDamage > 0) {
+            hitmarkerTimer = 0.28f
             hitmarkerHeadshot = anyHeadshot
+            lastHitDamage = totalDamage
             audio.playHitmarker(anyHeadshot)
         }
 
@@ -713,11 +780,37 @@ class GameEngine(
         }
     }
 
+    private fun applyAimAssist(
+        shooter: Combatant,
+        origin: Vec3,
+        dir: Vec3,
+        maxRange: Float,
+        minCos: Float
+    ): Vec3 {
+        var bestScore = minCos
+        var bestDir = dir
+        for (target in combatants) {
+            if (!target.alive || target.team == shooter.team || target.id == shooter.id) continue
+            val chest = Vec3(target.x, target.y + target.stance.hitboxHeight * 0.64f, target.z)
+            val diff = chest - origin
+            val dist = diff.length()
+            if (dist < 0.5f || dist > maxRange) continue
+            val toTarget = diff * (1f / dist)
+            val dot = toTarget.x * dir.x + toTarget.y * dir.y + toTarget.z * dir.z
+            if (dot > bestScore && SanitariumMap.hasLineOfSight(origin, chest)) {
+                bestScore = dot
+                bestDir = toTarget
+            }
+        }
+        return bestDir
+    }
+
     fun applyNetworkShot(shooterId: Int, weapon: WeaponType, origin: Vec3, baseDir: Vec3) {
         synchronized(lock) {
             val shooter = combatants.getOrNull(shooterId) ?: return
             if (!shooter.alive) return
             shooter.muzzleFlashTimer = 0.085f
+            shooter.spawnProtection = 0f
             val spread = if (weapon == WeaponType.SHOTGUN) weapon.adsSpreadRad else 0.002f
             for (pellet in 0 until weapon.pellets) {
                 val dir = perturbDirection(baseDir, spread)
@@ -728,9 +821,9 @@ class GameEngine(
                     val (victim, dist, isHeadshot) = playerHit
                     spawnTracer(origin + dir * 0.6f, origin + dir * dist, weapon == WeaponType.SNIPER)
                     val falloff = if (weapon == WeaponType.SHOTGUN) {
-                        (1f - ((dist - 7f).coerceAtLeast(0f) / 21f) * 0.78f).coerceIn(0.22f, 1f)
+                        (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
                     } else 1f
-                    val dmg = (weapon.baseDamage * falloff * (if (isHeadshot) weapon.headshotMultiplier else 1f)).toInt().coerceAtLeast(4)
+                    val dmg = (weapon.baseDamage * falloff * (if (isHeadshot) weapon.headshotMultiplier else 1f)).toInt().coerceAtLeast(6)
                     applyDamage(shooter, victim, dmg, weapon, isHeadshot)
                 } else {
                     spawnTracer(origin + dir * 0.6f, origin + dir * wallDist, weapon == WeaponType.SNIPER)
@@ -741,9 +834,10 @@ class GameEngine(
 
     private fun computeSpreadRad(c: Combatant): Float {
         val w = c.activeWeapon
-        val base = if (c.isAds) w.adsSpreadRad else w.hipSpreadRad
-        val movePenalty = if (sqrt(c.vx * c.vx + c.vz * c.vz) > 1.5f && !c.isAds) 1.35f else 1.0f
-        val crouchBonus = if (c.stance == Stance.CROUCHING || c.stance == Stance.SLIDING) 0.78f else 1.0f
+        val isQuickOrAds = c.isAds || c.adsBlend > 0.38f
+        val base = if (isQuickOrAds) w.adsSpreadRad else w.hipSpreadRad
+        val movePenalty = if (sqrt(c.vx * c.vx + c.vz * c.vz) > 1.8f && !isQuickOrAds) 1.28f else 1.0f
+        val crouchBonus = if (c.stance == Stance.CROUCHING || c.stance == Stance.SLIDING) 0.76f else 1.0f
         return base * movePenalty * crouchBonus
     }
 
@@ -760,26 +854,39 @@ class GameEngine(
         for (target in combatants) {
             if (!target.alive || target.team == shooter.team || target.id == shooter.id) continue
 
-            // Head sphere check first
-            val headCenter = Vec3(target.x, target.y + target.stance.hitboxHeight - 0.16f, target.z)
-            val headDist = intersectRaySphere(origin, dir, headCenter, 0.24f)
+            // Head sphere check
+            val headCenter = Vec3(target.x, target.y + target.stance.hitboxHeight - 0.17f, target.z)
+            val headDist = intersectRaySphere(origin, dir, headCenter, 0.28f)
             if (headDist != null && headDist < bestDist) {
                 bestDist = headDist
                 bestTarget = target
                 bestHeadshot = true
-                continue
             }
 
-            // Body cylinder/AABB check
-            val halfW = 0.36f
-            val bodyDist = intersectRayAABB(
+            // Upper torso / armored shoulders AABB check
+            val upperHalfW = 0.46f
+            val torsoDist = intersectRayAABB(
                 origin,
                 dir,
-                Vec3(target.x - halfW, target.y, target.z - halfW),
-                Vec3(target.x + halfW, target.y + target.stance.hitboxHeight - 0.28f, target.z + halfW)
+                Vec3(target.x - upperHalfW, target.y + target.stance.hitboxHeight * 0.42f, target.z - upperHalfW),
+                Vec3(target.x + upperHalfW, target.y + target.stance.hitboxHeight - 0.20f, target.z + upperHalfW)
             )
-            if (bodyDist != null && bodyDist < bestDist) {
-                bestDist = bodyDist
+            if (torsoDist != null && torsoDist < bestDist) {
+                bestDist = torsoDist
+                bestTarget = target
+                bestHeadshot = false
+            }
+
+            // Lower legs AABB check
+            val lowerHalfW = 0.34f
+            val legsDist = intersectRayAABB(
+                origin,
+                dir,
+                Vec3(target.x - lowerHalfW, target.y, target.z - lowerHalfW),
+                Vec3(target.x + lowerHalfW, target.y + target.stance.hitboxHeight * 0.46f, target.z + lowerHalfW)
+            )
+            if (legsDist != null && legsDist < bestDist) {
+                bestDist = legsDist
                 bestTarget = target
                 bestHeadshot = false
             }
@@ -794,8 +901,8 @@ class GameEngine(
         damage: Int,
         weapon: WeaponType,
         isHeadshot: Boolean
-    ) {
-        if (!victim.alive || victim.spawnProtection > 0f) return
+    ): Boolean {
+        if (!victim.alive || victim.spawnProtection > 0f) return false
         if (victim.lastAttackerId != -1 && victim.lastAttackerId != attacker.id) {
             combatants.getOrNull(victim.lastAttackerId)?.let { prev ->
                 if (prev.team == attacker.team) prev.assists++
@@ -816,6 +923,23 @@ class GameEngine(
             attacker.kills++
             attacker.killStreak++
             if (isHeadshot) attacker.headshots++
+
+            // Mythic Kill Effect pillar (Lotus Flames crimson-gold or Glorious Blaze golden-amber)
+            val skin = if (attacker.isLocalPlayer) settings.skinFor(weapon) else WeaponSkin.defaultFor(weapon)
+            val (kr, kg, kb) = skin.glowRgb
+            if (killEffects.size >= 14) killEffects.removeAt(0)
+            killEffects.add(
+                KillEffectSnapshot(
+                    pos = Vec3(victim.x, victim.y, victim.z),
+                    colorR = kr,
+                    colorG = kg,
+                    colorB = kb,
+                    life = 1.25f,
+                    maxLife = 1.25f
+                )
+            )
+            spawnImpactSparks(Vec3(victim.x, victim.y + 0.8f, victim.z), isBlood = false)
+
             if (attacker.isLocalPlayer) {
                 audio.playKillConfirm()
                 killBannerText = when {
@@ -850,6 +974,7 @@ class GameEngine(
                 winningTeam = if (blueScore >= scoreLimit) Team.BLUE else Team.RED
             }
         }
+        return true
     }
 
     private fun stepBot(bot: Combatant, dt: Float) {
@@ -1017,6 +1142,7 @@ class GameEngine(
         bot.ammoInMag--
         bot.fireCooldown = w.fireIntervalSec / botDifficulty.fireRateScale
         bot.muzzleFlashTimer = 0.085f
+        bot.spawnProtection = 0f
 
         combatants.getOrNull(localPlayerId)?.let { lp ->
             val dx = bot.x - lp.x
@@ -1050,9 +1176,9 @@ class GameEngine(
                 spawnTracer(origin + dir * 0.5f, endPt, w == WeaponType.SNIPER)
                 spawnImpactSparks(endPt, isBlood = true)
                 val falloff = if (w == WeaponType.SHOTGUN) {
-                    (1f - ((dist - 7f).coerceAtLeast(0f) / 21f) * 0.78f).coerceIn(0.22f, 1f)
+                    (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
                 } else 1f
-                val dmg = (w.baseDamage * falloff * (if (isHead) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(4)
+                val dmg = (w.baseDamage * falloff * (if (isHead) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(6)
                 applyDamage(bot, victim, dmg, w, isHead)
             } else {
                 spawnTracer(origin + dir * 0.5f, origin + dir * wallDist, w == WeaponType.SNIPER)
@@ -1063,10 +1189,12 @@ class GameEngine(
 
     private fun checkEnemyInCrosshair(local: Combatant): Boolean {
         if (!local.alive) return false
-        val origin = Vec3(local.x, local.y + local.eyeHeight, local.z)
+        val useTpp = settings.cameraPerspective == CameraPerspective.THIRD_PERSON &&
+            !(local.activeWeapon == WeaponType.SNIPER && local.adsBlend > 0.72f)
+        val origin = if (useTpp) computeTppCameraPos(local, bobY = 0f) else Vec3(local.x, local.y + local.eyeHeight, local.z)
         val dir = directionFromAngles(local.yawDeg, local.pitchDeg)
-        val wallHit = SanitariumMap.raycast(origin, dir, 70f)
-        val wallDist = wallHit?.distance ?: 70f
+        val wallHit = SanitariumMap.raycast(origin, dir, 75f)
+        val wallDist = wallHit?.distance ?: 75f
         return raycastCombatants(local, origin, dir, wallDist) != null
     }
 
@@ -1146,6 +1274,34 @@ class GameEngine(
                 )
             }
         }
+        val kIt = killEffects.listIterator()
+        while (kIt.hasNext()) {
+            val k = kIt.next()
+            val nl = k.life - dt
+            if (nl <= 0f) kIt.remove() else kIt.set(k.copy(life = nl))
+        }
+    }
+
+    private fun computeTppCameraPos(c: Combatant, bobY: Float): Vec3 {
+        val anchor = Vec3(c.x, c.y + c.eyeHeight + bobY * 0.35f + settings.tppHeightOffset, c.z)
+        val dir = directionFromAngles(
+            c.yawDeg + c.recoilYawOffset,
+            (c.pitchDeg + c.recoilPitchOffset).coerceIn(-85f, 85f)
+        )
+        val yr = Math.toRadians((c.yawDeg + c.recoilYawOffset).toDouble()).toFloat()
+        val rightVec = Vec3(-cos(yr), 0f, sin(yr))
+        val adsZoomDist = settings.tppDistance * (1f - 0.38f * c.adsBlend)
+        val desired = anchor - dir * adsZoomDist + rightVec * settings.tppShoulderOffset
+        val delta = desired - anchor
+        val dist = delta.length()
+        if (dist < 0.05f) return anchor
+        val rayDir = delta * (1f / dist)
+        val wallHit = SanitariumMap.raycast(anchor, rayDir, dist + 0.18f)
+        return if (wallHit != null) {
+            anchor + rayDir * max(0.35f, wallHit.distance - 0.22f)
+        } else {
+            desired
+        }
     }
 
     data class RenderFrame(
@@ -1154,6 +1310,7 @@ class GameEngine(
         val cameraPitchDeg: Float,
         val cameraRollDeg: Float,
         val fovDeg: Float,
+        val cameraPerspective: CameraPerspective,
         val localWeapon: WeaponType,
         val localSkin: WeaponSkin,
         val adsBlend: Float,
@@ -1166,7 +1323,8 @@ class GameEngine(
         val isAlive: Boolean,
         val combatants: List<CombatantSnapshot>,
         val tracers: List<TracerSnapshot>,
-        val particles: List<ParticleSnapshot>
+        val particles: List<ParticleSnapshot>,
+        val killEffects: List<KillEffectSnapshot>
     )
 
     fun captureRenderFrame(): RenderFrame {
@@ -1183,7 +1341,13 @@ class GameEngine(
                 sin((1f - inspectTimer / 2.4f) * PI).toFloat()
             } else 0f
 
-            val camPos = Vec3(local.x, local.y + local.eyeHeight + bobY, local.z)
+            val useTpp = settings.cameraPerspective == CameraPerspective.THIRD_PERSON &&
+                !(local.activeWeapon == WeaponType.SNIPER && local.adsBlend > 0.72f)
+            val camPos = if (useTpp) {
+                computeTppCameraPos(local, bobY)
+            } else {
+                Vec3(local.x, local.y + local.eyeHeight + bobY, local.z)
+            }
             val snaps = combatants.map { c ->
                 CombatantSnapshot(
                     id = c.id,
@@ -1216,6 +1380,7 @@ class GameEngine(
                 cameraPitchDeg = (local.pitchDeg + local.recoilPitchOffset + swayPitch).coerceIn(-85f, 85f),
                 cameraRollDeg = local.cameraRollDeg,
                 fovDeg = fov,
+                cameraPerspective = settings.cameraPerspective,
                 localWeapon = local.activeWeapon,
                 localSkin = settings.skinFor(local.activeWeapon),
                 adsBlend = local.adsBlend,
@@ -1228,7 +1393,8 @@ class GameEngine(
                 isAlive = local.alive,
                 combatants = snaps,
                 tracers = tracers.toList(),
-                particles = particles.toList()
+                particles = particles.toList(),
+                killEffects = killEffects.toList()
             )
         }
     }
@@ -1284,8 +1450,9 @@ class GameEngine(
                 isSliding = local.stance == Stance.SLIDING,
                 isAlive = local.alive,
                 respawnSeconds = local.respawnTimer.coerceAtLeast(0f),
-                hitmarkerAlpha = (hitmarkerTimer / 0.24f).coerceIn(0f, 1f),
+                hitmarkerAlpha = (hitmarkerTimer / 0.28f).coerceIn(0f, 1f),
                 hitmarkerIsHeadshot = hitmarkerHeadshot,
+                lastHitDamage = lastHitDamage,
                 damageFlashAlpha = (damageFlashTimer / 0.36f).coerceIn(0f, 1f),
                 crosshairSpread = spreadScale.coerceIn(0.35f, 2.2f),
                 enemyUnderCrosshair = enemyUnderCrosshair,
@@ -1299,6 +1466,7 @@ class GameEngine(
                 killBannerText = killBannerText,
                 killBannerAlpha = (killBannerTimer / 1.65f).coerceIn(0f, 1f),
                 isInspecting = inspectTimer > 0f,
+                cameraPerspective = settings.cameraPerspective,
                 killFeed = killFeed.toList(),
                 scoreboard = snaps.sortedByDescending { it.kills * 100 - it.deaths },
                 minimapEntities = snaps.filter { it.alive },
@@ -1449,8 +1617,11 @@ class GameEngine(
         val c = oc.x * oc.x + oc.y * oc.y + oc.z * oc.z - radius * radius
         val disc = b * b - c
         if (disc < 0f) return null
-        val t = -b - sqrt(disc)
-        return if (t >= 0f) t else null
+        val s = sqrt(disc)
+        val t1 = -b - s
+        if (t1 >= 0f) return t1
+        val t2 = -b + s
+        return if (t2 >= 0f) t2 else null
     }
 
     private fun intersectRayAABB(origin: Vec3, dir: Vec3, minB: Vec3, maxB: Vec3): Float? {

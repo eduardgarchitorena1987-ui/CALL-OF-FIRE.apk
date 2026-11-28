@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.CameraPerspective
 import com.example.model.GameSettings
 import com.example.model.GraphicsQuality
 import com.example.model.GyroMode
@@ -125,8 +126,9 @@ fun SettingsScreen(
                     Text("TACTICAL SETTINGS", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                 }
 
+                val viewTag = if (settings.cameraPerspective == CameraPerspective.THIRD_PERSON) "3P" else "1P"
                 Text(
-                    text = "${settings.graphicsQuality.label.uppercase()} • ${settings.targetFps} FPS",
+                    text = "$viewTag • ${settings.graphicsQuality.label.uppercase()} • ${settings.targetFps} FPS",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.sp,
                     color = MythicGold
@@ -203,6 +205,66 @@ private fun SensitivityAndGyroTab(
             ),
             modifier = Modifier.fillMaxWidth()
         )
+    }
+
+    SettingsSectionCard("CAMERA PERSPECTIVE & 3RD PERSON") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CameraPerspective.entries.forEach { mode ->
+                val active = mode == settings.cameraPerspective
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onUpdate { it.copy(cameraPerspective = mode) } }
+                        .testTag("perspective_${mode.name.lowercase()}"),
+                    color = if (active) MythicGold.copy(alpha = 0.22f) else VoidObsidian,
+                    border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) MythicGold else ArmorBorder),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = mode.label,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = if (active) MythicGold else TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        SettingSliderRow(
+            label = "3P Camera Distance",
+            value = settings.tppDistance,
+            range = 1.80f..4.80f,
+            valueLabel = "${"%.2f".format(settings.tppDistance)}m"
+        ) { v -> onUpdate { it.copy(tppDistance = v) } }
+
+        val shoulderDir = when {
+            settings.tppShoulderOffset > 0.05f -> "RIGHT +${"%.2f".format(settings.tppShoulderOffset)}m"
+            settings.tppShoulderOffset < -0.05f -> "LEFT ${"%.2f".format(settings.tppShoulderOffset)}m"
+            else -> "CENTER 0.00m"
+        }
+        SettingSliderRow(
+            label = "3P Shoulder Offset (L / R)",
+            value = settings.tppShoulderOffset,
+            range = -0.90f..0.90f,
+            valueLabel = shoulderDir
+        ) { v -> onUpdate { it.copy(tppShoulderOffset = v) } }
+
+        SettingSliderRow(
+            label = "3P Camera Height",
+            value = settings.tppHeightOffset,
+            range = 0.00f..0.80f,
+            valueLabel = "+${"%.2f".format(settings.tppHeightOffset)}m"
+        ) { v -> onUpdate { it.copy(tppHeightOffset = v) } }
+
+        SettingSwitchRow(
+            label = "Tactical Aim Assist",
+            checked = settings.aimAssistEnabled
+        ) { onUpdate { it.copy(aimAssistEnabled = !it.aimAssistEnabled) } }
     }
 
     SettingsSectionCard("AIM SENSITIVITY") {
