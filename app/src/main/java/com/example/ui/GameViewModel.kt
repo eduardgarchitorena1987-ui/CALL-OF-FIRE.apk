@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.TacticalAudioEngine
 import com.example.data.SettingsRepository
 import com.example.engine.GameEngine
-import com.example.engine.GyroController
 import com.example.model.BotDifficulty
 import com.example.model.CameraPerspective
 import com.example.model.GameMapId
@@ -16,7 +15,9 @@ import com.example.model.HudButtonId
 import com.example.model.HudState
 import com.example.model.MatchMode
 import com.example.model.OperatorSkin
+import com.example.model.OperatorTier
 import com.example.model.Team
+import com.example.model.WeaponFinishTier
 import com.example.model.WeaponSkin
 import com.example.model.WeaponType
 import com.example.network.HotspotMultiplayerManager
@@ -38,7 +39,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsRepo = SettingsRepository(application)
     val audioEngine = TacticalAudioEngine()
-    val gyroController = GyroController(application)
     val gameEngine = GameEngine(audioEngine)
     val hotspotManager = HotspotMultiplayerManager(gameEngine)
 
@@ -50,7 +50,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _settings = MutableStateFlow(GameSettings())
     val settings: StateFlow<GameSettings> = _settings.asStateFlow()
 
-    private val _selectedWeapon = MutableStateFlow(WeaponType.SNIPER)
+    private val _selectedWeapon = MutableStateFlow(WeaponType.M4)
     val selectedWeapon: StateFlow<WeaponType> = _selectedWeapon.asStateFlow()
 
     private val _selectedDifficulty = MutableStateFlow(BotDifficulty.NORMAL)
@@ -79,6 +79,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { loaded ->
                 _settings.value = loaded
+                _selectedWeapon.value = loaded.primaryWeapon
                 gameEngine.settings = loaded
                 audioEngine.updateVolumes(loaded.masterVolume, loaded.sfxVolume, loaded.hitmarkerSound)
             }
@@ -106,15 +107,42 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectWeapon(weapon: WeaponType) {
+        selectPrimaryWeapon(weapon)
+    }
+
+    fun selectPrimaryWeapon(weapon: WeaponType) {
         audioEngine.playUiClick()
         _selectedWeapon.value = weapon
         hotspotManager.updateLocalWeapon(weapon)
+        updateSettings { cur ->
+            val nextSec = if (cur.secondaryWeapon == weapon) cur.primaryWeapon else cur.secondaryWeapon
+            cur.copy(primaryWeapon = weapon, secondaryWeapon = nextSec)
+        }
+    }
+
+    fun selectSecondaryWeapon(weapon: WeaponType) {
+        audioEngine.playUiClick()
+        updateSettings { cur ->
+            val nextPrim = if (cur.primaryWeapon == weapon) cur.secondaryWeapon else cur.primaryWeapon
+            _selectedWeapon.value = nextPrim
+            cur.copy(primaryWeapon = nextPrim, secondaryWeapon = weapon)
+        }
+    }
+
+    fun selectWeaponFinishTier(tier: WeaponFinishTier) {
+        audioEngine.playUiClick()
+        updateSettings { cur -> cur.copy(weaponFinishTier = tier) }
+    }
+
+    fun selectOperatorTier(tier: OperatorTier) {
+        audioEngine.playUiClick()
+        updateSettings { cur -> cur.copy(operatorTier = tier) }
     }
 
     fun selectWeaponSkin(skin: WeaponSkin) {
         audioEngine.playUiClick()
         updateSettings { cur ->
-            if (skin.weapon == WeaponType.SNIPER) cur.copy(sniperSkin = skin)
+            if (skin.weapon == WeaponType.DL_Q33) cur.copy(sniperSkin = skin)
             else cur.copy(shotgunSkin = skin)
         }
     }
@@ -153,12 +181,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun deployOffline5v5() {
         audioEngine.playUiClick()
         hotspotManager.stopAll()
+        val cur = _settings.value
         gameEngine.startOfflineMatch(
             difficulty = _selectedDifficulty.value,
-            playerWeapon = _selectedWeapon.value,
+            playerWeapon = cur.primaryWeapon,
             playerTeam = _selectedTeam.value,
             targetScore = _selectedScoreLimit.value,
-            mapId = _settings.value.selectedMap
+            mapId = cur.selectedMap,
+            secondaryWeapon = cur.secondaryWeapon
         )
         _isMatchPaused.value = false
         _currentScreen.value = AppScreen.IN_GAME
@@ -248,7 +278,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        gyroController.stop()
         hotspotManager.stopAll()
         audioEngine.shutdown()
     }

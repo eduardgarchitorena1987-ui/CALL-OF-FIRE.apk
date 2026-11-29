@@ -14,11 +14,14 @@ import com.example.model.KillFeedEntry
 import com.example.model.LobbySlot
 import com.example.model.MatchMode
 import com.example.model.OperatorSkin
+import com.example.model.OperatorTier
 import com.example.model.ParticleSnapshot
+import com.example.model.ResolvedWeaponAppearance
 import com.example.model.Stance
 import com.example.model.Team
 import com.example.model.TracerSnapshot
 import com.example.model.Vec3
+import com.example.model.WeaponCategory
 import com.example.model.WeaponSkin
 import com.example.model.WeaponType
 import kotlin.math.PI
@@ -158,7 +161,14 @@ class GameEngine(
     private val input = InputFrame()
 
     init {
-        startOfflineMatch(BotDifficulty.NORMAL, WeaponType.SNIPER, Team.BLUE, 40, settings.selectedMap)
+        startOfflineMatch(
+            difficulty = BotDifficulty.NORMAL,
+            playerWeapon = settings.primaryWeapon,
+            playerTeam = Team.BLUE,
+            targetScore = 40,
+            mapId = settings.selectedMap,
+            secondaryWeapon = settings.secondaryWeapon
+        )
     }
 
     fun startOfflineMatch(
@@ -166,7 +176,8 @@ class GameEngine(
         playerWeapon: WeaponType,
         playerTeam: Team,
         targetScore: Int = 40,
-        mapId: GameMapId = settings.selectedMap
+        mapId: GameMapId = settings.selectedMap,
+        secondaryWeapon: WeaponType = settings.secondaryWeapon
     ) {
         synchronized(lock) {
             matchMode = MatchMode.OFFLINE_BOTS
@@ -175,21 +186,35 @@ class GameEngine(
             scoreLimit = targetScore
             resetWorldState()
 
-            val blueNames = listOf("VANGUARD-1", "SOAP-02", "VIPER-03", "VALKYRIE", "TEMPLAR-04")
+            val blueNames = listOf("VANGUARD-1", "SOAP-02", "PRICE-03", "GAZ-04", "TEMPLAR-05")
             val blueOps = listOf(
                 OperatorSkin.GHOST_ETERNAL,
-                OperatorSkin.SPEC_OPS_VANGUARD,
-                OperatorSkin.SPECTRE_CYBER,
-                OperatorSkin.SIREN_VALKYRIE,
+                OperatorSkin.SOAP_TAKEDOWN,
+                OperatorSkin.PRICE_BRAVO_SIX,
+                OperatorSkin.GAZ_PRIME,
                 OperatorSkin.TEMPLAR_KNIGHT
             )
-            val redNames = listOf("PHANTOM-1", "SPECTRE", "LAZARUS", "RONIN", "VALKYRIE-X")
+            val blueWeapons = listOf(
+                WeaponType.M4,
+                WeaponType.KILO_141,
+                WeaponType.KRM_262,
+                WeaponType.HOLGER_26,
+                WeaponType.DL_Q33
+            )
+            val redNames = listOf("PHANTOM-1", "SPECTRE-2", "LAZARUS-3", "NIKTO-4", "SIREN-5")
             val redOps = listOf(
-                OperatorSkin.SPEC_OPS_VANGUARD,
+                OperatorSkin.PHANTOM_NULL,
                 OperatorSkin.SPECTRE_CYBER,
                 OperatorSkin.LAZARUS_INFERNO,
-                OperatorSkin.RONIN_JADE,
+                OperatorSkin.NIKTO_DARK_SIDE,
                 OperatorSkin.SIREN_VALKYRIE
+            )
+            val redWeapons = listOf(
+                WeaponType.AK47,
+                WeaponType.AK117,
+                WeaponType.BY15,
+                WeaponType.MG42,
+                WeaponType.LOCUS
             )
 
             var idCounter = 0
@@ -205,8 +230,9 @@ class GameEngine(
                 ).apply {
                     operatorSkin = if (isLocal) settings.operatorSkin else blueOps[i]
                 }
-                val w = if (isLocal) playerWeapon else if (i % 2 == 0) WeaponType.SNIPER else WeaponType.SHOTGUN
-                configureCombatantWeapon(c, w)
+                val primary = if (isLocal) playerWeapon else blueWeapons[i]
+                val sec = if (isLocal) secondaryWeapon else if (primary.category == WeaponCategory.SNIPER) WeaponType.KRM_262 else WeaponType.DL_Q33
+                configureCombatantWeapon(c, primary, sec)
                 spawnCombatant(c, i)
                 combatants.add(c)
                 if (isLocal) localPlayerId = c.id
@@ -223,8 +249,9 @@ class GameEngine(
                 ).apply {
                     operatorSkin = if (isLocal) settings.operatorSkin else redOps[i]
                 }
-                val w = if (isLocal) playerWeapon else if (i % 2 == 0) WeaponType.SNIPER else WeaponType.SHOTGUN
-                configureCombatantWeapon(c, w)
+                val primary = if (isLocal) playerWeapon else redWeapons[i]
+                val sec = if (isLocal) secondaryWeapon else if (primary.category == WeaponCategory.SNIPER) WeaponType.BY15 else WeaponType.LOCUS
+                configureCombatantWeapon(c, primary, sec)
                 spawnCombatant(c, i)
                 combatants.add(c)
                 if (isLocal) localPlayerId = c.id
@@ -261,7 +288,8 @@ class GameEngine(
                 ).apply {
                     operatorSkin = if (isLocal) settings.operatorSkin else OperatorSkin.entries[idx.mod(OperatorSkin.entries.size)]
                 }
-                configureCombatantWeapon(c, slot.weapon)
+                val sec = if (isLocal) settings.secondaryWeapon else if (slot.weapon.category == WeaponCategory.SNIPER) WeaponType.KRM_262 else WeaponType.DL_Q33
+                configureCombatantWeapon(c, slot.weapon, sec)
                 val spawnOrdinal = if (slot.team == Team.BLUE) blueIdxCounter[0]++ else redIdxCounter[0]++
                 spawnCombatant(c, spawnOrdinal)
                 combatants.add(c)
@@ -286,12 +314,22 @@ class GameEngine(
         damageFlashTimer = 0f
     }
 
-    private fun configureCombatantWeapon(c: Combatant, preferred: WeaponType) {
-        c.primaryWeapon = preferred
-        c.secondaryWeapon = if (preferred == WeaponType.SNIPER) WeaponType.SHOTGUN else WeaponType.SNIPER
-        c.activeWeapon = preferred
-        c.ammoInMag = preferred.magSize
-        c.reserveAmmo = preferred.reserveAmmo
+    private fun configureCombatantWeapon(
+        c: Combatant,
+        preferredPrimary: WeaponType,
+        preferredSecondary: WeaponType = settings.secondaryWeapon
+    ) {
+        c.primaryWeapon = preferredPrimary
+        c.secondaryWeapon = if (preferredSecondary != preferredPrimary) {
+            preferredSecondary
+        } else if (preferredPrimary.category == WeaponCategory.SNIPER) {
+            WeaponType.KRM_262
+        } else {
+            WeaponType.DL_Q33
+        }
+        c.activeWeapon = preferredPrimary
+        c.ammoInMag = preferredPrimary.magSize
+        c.reserveAmmo = preferredPrimary.reserveAmmo
     }
 
     private fun spawnCombatant(c: Combatant, ordinal: Int) {
@@ -321,7 +359,7 @@ class GameEngine(
         c.aiReactionTimer = botDifficulty.reactionDelaySec
     }
 
-    // Input submission from Compose HUD / Touch / Gyro
+    // Input submission from Compose HUD / Touch
     fun setJoystick(x: Float, y: Float) {
         synchronized(lock) {
             input.moveX = x.coerceIn(-1f, 1f)
@@ -380,9 +418,13 @@ class GameEngine(
     fun requestInspectWeapon() {
         synchronized(lock) {
             inspectTimer = 2.4f
-            val isSniper = combatants.getOrNull(localPlayerId)?.activeWeapon != WeaponType.SHOTGUN
-            audio.playInspect(isSniper)
+            val cat = combatants.getOrNull(localPlayerId)?.activeWeapon?.category ?: WeaponCategory.AR
+            audio.playInspect(cat)
         }
+    }
+
+    fun isLocalAdsActive(): Boolean = synchronized(lock) {
+        (combatants.getOrNull(localPlayerId)?.adsBlend ?: 0f) > 0.15f
     }
 
     internal fun setCombatantPoseForTest(
@@ -508,7 +550,8 @@ class GameEngine(
 
         // Apply look + scope sway
         val adsMultiplier = when {
-            p.isAds && p.activeWeapon == WeaponType.SNIPER -> settings.sniperScopeSensitivity
+            p.isAds && p.activeWeapon.category == WeaponCategory.SNIPER -> settings.sniperScopeSensitivity
+            p.isAds && p.activeWeapon.category == WeaponCategory.MARKSMAN -> settings.adsSensitivity * 0.86f
             p.isAds -> settings.adsSensitivity
             else -> settings.lookSensitivity
         }
@@ -610,7 +653,13 @@ class GameEngine(
             p.vx = p.slideDirX * slideSpeed
             p.vz = p.slideDirZ * slideSpeed
         } else {
-            val baseSpeed = if (p.activeWeapon == WeaponType.SHOTGUN) 6.6f else 5.8f
+            val baseSpeed = when (p.activeWeapon.category) {
+                WeaponCategory.SHOTGUN -> 6.6f
+                WeaponCategory.AR -> 6.2f
+                WeaponCategory.MARKSMAN -> 5.9f
+                WeaponCategory.SNIPER -> 5.75f
+                WeaponCategory.LMG -> 5.35f
+            }
             val sprintMult = if (settings.autoSprint && input.moveY > 0.72f && !p.isAds && !p.crouchToggled) 1.24f else 1.0f
             val stanceMult = when {
                 p.isAds -> 0.56f
@@ -636,7 +685,7 @@ class GameEngine(
         // Stance & eye height
         p.stance = when {
             p.slideTimer > 0f -> Stance.SLIDING
-            !onGround && p.y > nextFloor + 0.10f -> Stance.AIRBORNE
+            (!onGround || p.vy > 0.1f) && p.y > nextFloor + 0.10f -> Stance.AIRBORNE
             p.crouchToggled -> Stance.CROUCHING
             else -> Stance.STANDING
         }
@@ -683,7 +732,7 @@ class GameEngine(
         if (c.ammoInMag >= c.activeWeapon.magSize || c.reserveAmmo <= 0) return
         c.isReloading = true
         c.reloadTimer = c.activeWeapon.reloadDurationSec
-        if (c.isLocalPlayer) audio.playReload(c.activeWeapon == WeaponType.SNIPER)
+        if (c.isLocalPlayer) audio.playReload(c.activeWeapon.category)
     }
 
     private fun finishReload(c: Combatant) {
@@ -695,17 +744,24 @@ class GameEngine(
         c.reserveAmmo -= load
     }
 
+    private fun computeDamageFalloff(weapon: WeaponType, dist: Float): Float = when (weapon.category) {
+        WeaponCategory.SHOTGUN -> (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
+        WeaponCategory.AR, WeaponCategory.LMG -> (1f - ((dist - 28f).coerceAtLeast(0f) / 60f) * 0.35f).coerceIn(0.65f, 1f)
+        WeaponCategory.SNIPER, WeaponCategory.MARKSMAN -> 1f
+    }
+
     private fun fireWeapon(shooter: Combatant, authoritative: Boolean) {
         val w = shooter.activeWeapon
+        val isSniperCat = w.category == WeaponCategory.SNIPER
         shooter.ammoInMag--
         shooter.fireCooldown = w.fireIntervalSec
         shooter.muzzleFlashTimer = 0.085f
         shooter.viewmodelKick = 1.0f
         shooter.spawnProtection = 0f
 
-        val wasScopedSniper = (w == WeaponType.SNIPER && shooter.isAds)
-        val swayYaw = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) sin(breathPhase) * 0.22f else 0f
-        val swayPitch = if (shooter.isLocalPlayer && shooter.isAds && w == WeaponType.SNIPER) cos(breathPhase * 0.7f) * 0.18f else 0f
+        val wasScopedBoltSniper = (isSniperCat && w != WeaponType.ARCTIC_50 && shooter.isAds)
+        val swayYaw = if (shooter.isLocalPlayer && shooter.isAds && isSniperCat) sin(breathPhase) * 0.22f else 0f
+        val swayPitch = if (shooter.isLocalPlayer && shooter.isAds && isSniperCat) cos(breathPhase * 0.7f) * 0.18f else 0f
 
         // Compute aim direction BEFORE applying this shot's recoil kick so bullets hit dead-center on the crosshair
         val camDir = directionFromAngles(
@@ -716,7 +772,7 @@ class GameEngine(
 
         val useTppCrosshair = shooter.isLocalPlayer &&
             settings.cameraPerspective == CameraPerspective.THIRD_PERSON &&
-            !(w == WeaponType.SNIPER && shooter.adsBlend > 0.72f)
+            !(isSniperCat && shooter.adsBlend > 0.72f)
 
         var aimDir = if (useTppCrosshair) {
             val camPos = computeTppCameraPos(shooter, bobY = 0f)
@@ -735,16 +791,20 @@ class GameEngine(
         }
 
         if (shooter.isLocalPlayer && settings.aimAssistEnabled) {
-            val coneCos = if (w == WeaponType.SNIPER) 0.9994f else 0.9988f // ~2.0° Sniper / ~2.8° Shotgun subtle magnetism
+            val coneCos = when (w.category) {
+                WeaponCategory.SNIPER, WeaponCategory.MARKSMAN -> 0.9994f
+                WeaponCategory.AR, WeaponCategory.LMG -> 0.9990f
+                WeaponCategory.SHOTGUN -> 0.9986f
+            }
             aimDir = applyAimAssist(shooter, origin, aimDir, w.maxRange, coneCos)
         }
 
         if (shooter.isLocalPlayer) {
             inspectTimer = 0f
-            if (w == WeaponType.SNIPER) audio.playSniperShot() else audio.playShotgunBlast()
+            audio.playWeaponShot(w.category)
             shooter.recoilPitchOffset += w.recoilPitchDeg
             shooter.recoilYawOffset += (rng.nextFloat() - 0.5f) * w.recoilYawDeg * 2f
-            if (wasScopedSniper) {
+            if (wasScopedBoltSniper) {
                 input.adsActive = false
             }
         }
@@ -775,14 +835,10 @@ class GameEngine(
             if (playerHit != null) {
                 val (victim, dist, isHeadshot) = playerHit
                 val endPt = origin + dir * dist
-                spawnTracer(tracerStart, endPt, w == WeaponType.SNIPER)
+                spawnTracer(tracerStart, endPt, isSniperCat || w.category == WeaponCategory.MARKSMAN)
                 spawnImpactSparks(endPt, isBlood = true)
 
-                val falloff = if (w == WeaponType.SHOTGUN) {
-                    (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
-                } else {
-                    1f
-                }
+                val falloff = computeDamageFalloff(w, dist)
                 val dmg = (w.baseDamage * falloff * (if (isHeadshot) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(6)
                 if (applyDamage(shooter, victim, dmg, w, isHeadshot)) {
                     totalDamage += dmg
@@ -790,7 +846,7 @@ class GameEngine(
                 }
             } else {
                 val endPt = origin + dir * wallDist
-                spawnTracer(tracerStart, endPt, w == WeaponType.SNIPER)
+                spawnTracer(tracerStart, endPt, isSniperCat || w.category == WeaponCategory.MARKSMAN)
                 if (wallHit != null) {
                     spawnImpactSparks(endPt, isBlood = false)
                 }
@@ -840,7 +896,8 @@ class GameEngine(
             if (!shooter.alive) return
             shooter.muzzleFlashTimer = 0.085f
             shooter.spawnProtection = 0f
-            val spread = if (weapon == WeaponType.SHOTGUN) weapon.adsSpreadRad else 0.002f
+            val spread = if (weapon.category == WeaponCategory.SHOTGUN) weapon.adsSpreadRad else weapon.adsSpreadRad.coerceAtLeast(0.002f)
+            val isLongBeam = weapon.category == WeaponCategory.SNIPER || weapon.category == WeaponCategory.MARKSMAN
             for (pellet in 0 until weapon.pellets) {
                 val dir = perturbDirection(baseDir, spread)
                 val wallHit = activeMap.raycast(origin, dir, weapon.maxRange)
@@ -848,14 +905,12 @@ class GameEngine(
                 val playerHit = raycastCombatants(shooter, origin, dir, wallDist)
                 if (playerHit != null) {
                     val (victim, dist, isHeadshot) = playerHit
-                    spawnTracer(origin + dir * 0.6f, origin + dir * dist, weapon == WeaponType.SNIPER)
-                    val falloff = if (weapon == WeaponType.SHOTGUN) {
-                        (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
-                    } else 1f
+                    spawnTracer(origin + dir * 0.6f, origin + dir * dist, isLongBeam)
+                    val falloff = computeDamageFalloff(weapon, dist)
                     val dmg = (weapon.baseDamage * falloff * (if (isHeadshot) weapon.headshotMultiplier else 1f)).toInt().coerceAtLeast(6)
                     applyDamage(shooter, victim, dmg, weapon, isHeadshot)
                 } else {
-                    spawnTracer(origin + dir * 0.6f, origin + dir * wallDist, weapon == WeaponType.SNIPER)
+                    spawnTracer(origin + dir * 0.6f, origin + dir * wallDist, isLongBeam)
                 }
             }
         }
@@ -953,9 +1008,12 @@ class GameEngine(
             attacker.killStreak++
             if (isHeadshot) attacker.headshots++
 
-            // Mythic Kill Effect pillar (Lotus Flames crimson-gold or Glorious Blaze golden-amber)
-            val skin = if (attacker.isLocalPlayer) settings.skinFor(weapon) else WeaponSkin.defaultFor(weapon)
-            val (kr, kg, kb) = skin.glowRgb
+            // Mythic Kill Effect pillar tuned to weapon's Mythic palette
+            val (kr, kg, kb) = if (attacker.isLocalPlayer) {
+                settings.resolveWeaponAppearance(weapon).glowRgb
+            } else {
+                weapon.glowRgb
+            }
             if (killEffects.size >= 14) killEffects.removeAt(0)
             killEffects.add(
                 KillEffectSnapshot(
@@ -1082,8 +1140,14 @@ class GameEngine(
                 }
             }
 
-            // Desired engagement distance: shotgun rushes closer, sniper holds medium-long range
-            val preferredMin = if (bot.activeWeapon == WeaponType.SHOTGUN) 4f else 14f
+            // Desired engagement distance by category
+            val preferredMin = when (bot.activeWeapon.category) {
+                WeaponCategory.SHOTGUN -> 4.5f
+                WeaponCategory.AR -> 11f
+                WeaponCategory.LMG -> 13f
+                WeaponCategory.MARKSMAN -> 15f
+                WeaponCategory.SNIPER -> 18f
+            }
             val forwardMove = when {
                 bestEnemyDist > preferredMin + 4f -> 0.8f
                 bestEnemyDist < preferredMin - 2f -> -0.5f
@@ -1092,7 +1156,13 @@ class GameEngine(
             moveBotVector(bot, forwardMove, bot.aiStrafeDir, dt, onGround)
 
             // Fire if reacted and within weapon envelope
-            val effectiveMax = if (bot.activeWeapon == WeaponType.SHOTGUN) 22f else 62f
+            val effectiveMax = when (bot.activeWeapon.category) {
+                WeaponCategory.SHOTGUN -> 22f
+                WeaponCategory.AR -> 52f
+                WeaponCategory.LMG -> 58f
+                WeaponCategory.MARKSMAN -> 68f
+                WeaponCategory.SNIPER -> 78f
+            }
             if (bot.aiReactionTimer <= 0f && bot.fireCooldown <= 0f && !bot.isReloading && bestEnemyDist <= effectiveMax) {
                 if (bot.ammoInMag > 0) {
                     fireBotWeapon(bot, bestEnemy)
@@ -1127,7 +1197,7 @@ class GameEngine(
         }
         bot.stance = when {
             bot.slideTimer > 0f -> Stance.SLIDING
-            !onGround && bot.y > nextFloor + 0.25f -> Stance.AIRBORNE
+            (!onGround || bot.vy > 0.1f) && bot.y > nextFloor + 0.25f -> Stance.AIRBORNE
             else -> Stance.STANDING
         }
         bot.eyeHeight += (bot.stance.eyeHeight - bot.eyeHeight) * min(1f, dt * 12f)
@@ -1157,7 +1227,14 @@ class GameEngine(
         val fwdZ = cos(yawRad)
         val rightX = -cos(yawRad)
         val rightZ = sin(yawRad)
-        val spd = (if (bot.activeWeapon == WeaponType.SHOTGUN) 5.8f else 4.9f) * botDifficulty.moveSpeedScale
+        val baseBotSpeed = when (bot.activeWeapon.category) {
+            WeaponCategory.SHOTGUN -> 5.8f
+            WeaponCategory.AR -> 5.3f
+            WeaponCategory.MARKSMAN -> 5.0f
+            WeaponCategory.SNIPER -> 4.8f
+            WeaponCategory.LMG -> 4.4f
+        }
+        val spd = baseBotSpeed * botDifficulty.moveSpeedScale
         val wx = fwdX * forward + rightX * strafe
         val wz = fwdZ * forward + rightZ * strafe
         val len = sqrt(wx * wx + wz * wz).coerceAtLeast(1f)
@@ -1169,7 +1246,8 @@ class GameEngine(
     private fun fireBotWeapon(bot: Combatant, target: Combatant) {
         val w = bot.activeWeapon
         bot.ammoInMag--
-        bot.fireCooldown = w.fireIntervalSec / botDifficulty.fireRateScale
+        val botCadenceScale = if (w.isAutomatic) 1.45f else 1.0f
+        bot.fireCooldown = (w.fireIntervalSec * botCadenceScale) / botDifficulty.fireRateScale
         bot.muzzleFlashTimer = 0.085f
         bot.spawnProtection = 0f
 
@@ -1180,7 +1258,7 @@ class GameEngine(
             val dist = sqrt(dx * dx + dy * dy + dz * dz)
             if (dist < 44f) {
                 val gain = (1f - dist / 44f) * 0.48f
-                audio.playDistantShot(w == WeaponType.SNIPER, gain)
+                audio.playDistantShot(w.category, gain)
             }
         }
 
@@ -1192,7 +1270,8 @@ class GameEngine(
             target.z
         )
         val idealDir = (targetPt - origin).normalized()
-        val totalSpread = botDifficulty.aimJitterRad + if (w == WeaponType.SHOTGUN) w.adsSpreadRad else 0.002f
+        val totalSpread = botDifficulty.aimJitterRad + w.adsSpreadRad.coerceAtLeast(0.0025f)
+        val isLongBeam = w.category == WeaponCategory.SNIPER || w.category == WeaponCategory.MARKSMAN
 
         for (pellet in 0 until w.pellets) {
             val dir = perturbDirection(idealDir, totalSpread)
@@ -1202,15 +1281,14 @@ class GameEngine(
             if (playerHit != null) {
                 val (victim, dist, isHead) = playerHit
                 val endPt = origin + dir * dist
-                spawnTracer(origin + dir * 0.5f, endPt, w == WeaponType.SNIPER)
+                spawnTracer(origin + dir * 0.5f, endPt, isLongBeam)
                 spawnImpactSparks(endPt, isBlood = true)
-                val falloff = if (w == WeaponType.SHOTGUN) {
-                    (1f - ((dist - 8f).coerceAtLeast(0f) / 26f) * 0.72f).coerceIn(0.28f, 1f)
-                } else 1f
-                val dmg = (w.baseDamage * falloff * (if (isHead) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(6)
+                val falloff = computeDamageFalloff(w, dist)
+                val autoScale = if (w.isAutomatic) 0.72f else 1.0f
+                val dmg = (w.baseDamage * falloff * autoScale * (if (isHead) w.headshotMultiplier else 1f)).toInt().coerceAtLeast(5)
                 applyDamage(bot, victim, dmg, w, isHead)
             } else {
-                spawnTracer(origin + dir * 0.5f, origin + dir * wallDist, w == WeaponType.SNIPER)
+                spawnTracer(origin + dir * 0.5f, origin + dir * wallDist, isLongBeam)
             }
         }
         if (bot.ammoInMag == 0 && bot.reserveAmmo > 0) tryStartReload(bot)
@@ -1219,7 +1297,7 @@ class GameEngine(
     private fun checkEnemyInCrosshair(local: Combatant): Boolean {
         if (!local.alive) return false
         val useTpp = settings.cameraPerspective == CameraPerspective.THIRD_PERSON &&
-            !(local.activeWeapon == WeaponType.SNIPER && local.adsBlend > 0.72f)
+            !(local.activeWeapon.category == WeaponCategory.SNIPER && local.adsBlend > 0.72f)
         val origin = if (useTpp) computeTppCameraPos(local, bobY = 0f) else Vec3(local.x, local.y + local.eyeHeight, local.z)
         val dir = directionFromAngles(local.yawDeg, local.pitchDeg)
         val wallHit = activeMap.raycast(origin, dir, 75f)
@@ -1340,6 +1418,8 @@ class GameEngine(
         val cameraPerspective: CameraPerspective,
         val localWeapon: WeaponType,
         val localSkin: WeaponSkin,
+        val localAppearance: ResolvedWeaponAppearance,
+        val operatorTier: OperatorTier,
         val adsBlend: Float,
         val walkPhase: Float,
         val viewmodelKick: Float,
@@ -1356,15 +1436,43 @@ class GameEngine(
 
     fun captureRenderFrame(): RenderFrame {
         synchronized(lock) {
-            val local = combatants.getOrNull(localPlayerId) ?: combatants.first()
+            val local = combatants.getOrNull(localPlayerId) ?: combatants.firstOrNull()
+            if (local == null) {
+                return RenderFrame(
+                    mapId = activeMap.id,
+                    cameraPos = Vec3(0f, 1.7f, 0f),
+                    cameraYawDeg = 0f,
+                    cameraPitchDeg = 0f,
+                    cameraRollDeg = 0f,
+                    fovDeg = settings.fovDegrees,
+                    cameraPerspective = settings.cameraPerspective,
+                    localWeapon = settings.primaryWeapon,
+                    localSkin = settings.skinFor(settings.primaryWeapon),
+                    localAppearance = settings.resolveWeaponAppearance(settings.primaryWeapon),
+                    operatorTier = settings.operatorTier,
+                    adsBlend = 0f,
+                    walkPhase = 0f,
+                    viewmodelKick = 0f,
+                    boltPumpProgress = 0f,
+                    inspectProgress = 0f,
+                    muzzleFlashTimer = 0f,
+                    isReloading = false,
+                    isAlive = false,
+                    combatants = emptyList(),
+                    tracers = emptyList(),
+                    particles = emptyList(),
+                    killEffects = emptyList()
+                )
+            }
+            val isSniperCat = local.activeWeapon.category == WeaponCategory.SNIPER
             val horizSpeed = sqrt(local.vx * local.vx + local.vz * local.vz)
             val speedFovBoost = ((horizSpeed - 5.4f).coerceAtLeast(0f) / 6f) * 4.5f +
                 (if (local.stance == Stance.SLIDING) 3.5f else 0f)
             val baseFov = settings.fovDegrees + speedFovBoost * (1f - local.adsBlend)
             val targetFov = local.activeWeapon.adsFovDeg
             val fov = baseFov + (targetFov - baseFov) * local.adsBlend
-            val swayYaw = if (local.isAds && local.activeWeapon == WeaponType.SNIPER) sin(breathPhase) * 0.22f else 0f
-            val swayPitch = if (local.isAds && local.activeWeapon == WeaponType.SNIPER) cos(breathPhase * 0.7f) * 0.18f else 0f
+            val swayYaw = if (local.isAds && isSniperCat) sin(breathPhase) * 0.22f else 0f
+            val swayPitch = if (local.isAds && isSniperCat) cos(breathPhase * 0.7f) * 0.18f else 0f
             val bobY = if (local.stance != Stance.SLIDING) sin(local.walkPhase * 2f) * 0.032f * (1f - local.adsBlend * 0.8f) else 0f
             val cycleProg = (local.fireCooldown / local.activeWeapon.fireIntervalSec).coerceIn(0f, 1f)
             val inspProg = if (inspectTimer > 0f && !local.isAds && !local.isReloading) {
@@ -1372,7 +1480,7 @@ class GameEngine(
             } else 0f
 
             val useTpp = settings.cameraPerspective == CameraPerspective.THIRD_PERSON &&
-                !(local.activeWeapon == WeaponType.SNIPER && local.adsBlend > 0.72f)
+                !(isSniperCat && local.adsBlend > 0.72f)
             val camPos = if (useTpp) {
                 computeTppCameraPos(local, bobY)
             } else {
@@ -1415,6 +1523,8 @@ class GameEngine(
                 cameraPerspective = settings.cameraPerspective,
                 localWeapon = local.activeWeapon,
                 localSkin = settings.skinFor(local.activeWeapon),
+                localAppearance = settings.resolveWeaponAppearance(local.activeWeapon),
+                operatorTier = settings.operatorTier,
                 adsBlend = local.adsBlend,
                 walkPhase = local.walkPhase,
                 viewmodelKick = local.viewmodelKick,
@@ -1473,6 +1583,8 @@ class GameEngine(
                 hp = local.hp,
                 maxHp = local.maxHp,
                 weapon = local.activeWeapon,
+                primaryWeapon = local.primaryWeapon,
+                secondaryWeapon = local.secondaryWeapon,
                 ammoInMag = local.ammoInMag,
                 reserveAmmo = local.reserveAmmo,
                 isReloading = local.isReloading,

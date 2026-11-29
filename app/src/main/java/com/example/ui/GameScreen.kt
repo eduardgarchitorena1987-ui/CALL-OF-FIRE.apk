@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,7 +86,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.GameEngine
-import com.example.engine.GyroController
 import com.example.map.TacticalMaps
 import com.example.model.CameraPerspective
 import com.example.model.CombatantSnapshot
@@ -95,8 +95,11 @@ import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
 import com.example.model.HudState
 import com.example.model.OperatorSkin
+import com.example.model.OperatorTier
 import com.example.model.Stance
 import com.example.model.Team
+import com.example.model.WeaponCategory
+import com.example.model.WeaponFinishTier
 import com.example.model.WeaponSkin
 import com.example.model.WeaponType
 import com.example.renderer.SanitariumRenderer
@@ -144,7 +147,6 @@ fun GameScreenWrapper(
         SanitariumRenderer(
             context = context,
             gameEngine = viewModel.gameEngine,
-            gyroController = viewModel.gyroController,
             onFpsMeasured = { f, ms -> viewModel.updateFps(f, ms) }
         )
     }
@@ -166,22 +168,18 @@ fun GameScreenWrapper(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    glSurfaceView.onResume()
-                    viewModel.gyroController.start()
+                    runCatching { glSurfaceView.onResume() }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
-                    glSurfaceView.onPause()
-                    viewModel.gyroController.stop()
+                    runCatching { glSurfaceView.onPause() }
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        viewModel.gyroController.start()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            glSurfaceView.onPause()
-            viewModel.gyroController.stop()
+            runCatching { glSurfaceView.onPause() }
         }
     }
 
@@ -214,11 +212,24 @@ fun GameScreenWrapper(
                 }
         )
 
-        if (hudState.weapon == WeaponType.SNIPER && hudState.adsBlend > 0.72f && hudState.isAlive) {
+        val activeAppearance = settings.resolveWeaponAppearance(hudState.weapon)
+        if (hudState.weapon.category == WeaponCategory.SNIPER && hudState.adsBlend > 0.72f && hudState.isAlive) {
             SniperScopeOverlay(
                 alpha = ((hudState.adsBlend - 0.72f) / 0.28f).coerceIn(0f, 1f),
-                flameColor = settings.skinFor(WeaponType.SNIPER).uiAccent,
-                skinLabel = settings.skinFor(WeaponType.SNIPER).skinName.uppercase()
+                flameColor = activeAppearance.uiAccent,
+                skinLabel = "${hudState.weapon.shortName.uppercase()} ${activeAppearance.skinName.uppercase()}"
+            )
+        } else if (
+            hudState.isAlive &&
+            hudState.adsBlend > 0.65f &&
+            (hudState.weapon.category == WeaponCategory.AR ||
+                hudState.weapon.category == WeaponCategory.LMG ||
+                hudState.weapon.category == WeaponCategory.MARKSMAN)
+        ) {
+            TacticalOpticOverlay(
+                alpha = ((hudState.adsBlend - 0.65f) / 0.35f).coerceIn(0f, 1f),
+                opticAccent = activeAppearance.uiAccent,
+                isMarksman = hudState.weapon.category == WeaponCategory.MARKSMAN
             )
         }
 
@@ -239,7 +250,7 @@ fun GameScreenWrapper(
             )
         }
 
-        if (hudState.isAlive && !(hudState.weapon == WeaponType.SNIPER && hudState.adsBlend > 0.72f)) {
+        if (hudState.isAlive && !(hudState.weapon.category == WeaponCategory.SNIPER && hudState.adsBlend > 0.72f)) {
             DynamicCrosshair(
                 weapon = hudState.weapon,
                 spread = hudState.crosshairSpread,
@@ -457,9 +468,9 @@ fun GameScreenWrapper(
         }
 
         if (hudState.isAlive && !hudState.matchEnded) {
-            val activeSkin = settings.skinFor(hudState.weapon)
-            val sniperSkin = settings.skinFor(WeaponType.SNIPER)
-            val shotgunSkin = settings.skinFor(WeaponType.SHOTGUN)
+            val activeSkin = settings.resolveWeaponAppearance(hudState.weapon)
+            val primaryApp = settings.resolveWeaponAppearance(hudState.primaryWeapon)
+            val secondaryApp = settings.resolveWeaponAppearance(hudState.secondaryWeapon)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -506,20 +517,20 @@ fun GameScreenWrapper(
                     )
                 }
 
-                // Dual Weapon Dock (DL-Q33 + KRM-262) + Inspect Button
+                // Dual Weapon Dock (Primary + Secondary) + Inspect Button
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     WeaponSlotCard(
-                        code = "DL-Q33",
-                        sub = sniperSkin.skinName.uppercase(),
-                        isActive = hudState.weapon == WeaponType.SNIPER,
-                        ammoInMag = if (hudState.weapon == WeaponType.SNIPER) hudState.ammoInMag else null,
-                        reserveAmmo = if (hudState.weapon == WeaponType.SNIPER) hudState.reserveAmmo else null,
-                        accent = sniperSkin.uiAccent,
+                        code = hudState.primaryWeapon.shortName.uppercase(),
+                        sub = primaryApp.skinName.uppercase(),
+                        isActive = hudState.weapon == hudState.primaryWeapon,
+                        ammoInMag = if (hudState.weapon == hudState.primaryWeapon) hudState.ammoInMag else null,
+                        reserveAmmo = if (hudState.weapon == hudState.primaryWeapon) hudState.reserveAmmo else null,
+                        accent = primaryApp.uiAccent,
                         onClick = {
-                            if (hudState.weapon != WeaponType.SNIPER) {
+                            if (hudState.weapon != hudState.primaryWeapon) {
                                 viewModel.gameEngine.requestSwapWeapon()
                             }
                         },
@@ -527,14 +538,14 @@ fun GameScreenWrapper(
                     )
 
                     WeaponSlotCard(
-                        code = "KRM-262",
-                        sub = shotgunSkin.skinName.uppercase(),
-                        isActive = hudState.weapon == WeaponType.SHOTGUN,
-                        ammoInMag = if (hudState.weapon == WeaponType.SHOTGUN) hudState.ammoInMag else null,
-                        reserveAmmo = if (hudState.weapon == WeaponType.SHOTGUN) hudState.reserveAmmo else null,
-                        accent = shotgunSkin.uiAccent,
+                        code = hudState.secondaryWeapon.shortName.uppercase(),
+                        sub = secondaryApp.skinName.uppercase(),
+                        isActive = hudState.weapon == hudState.secondaryWeapon,
+                        ammoInMag = if (hudState.weapon == hudState.secondaryWeapon) hudState.ammoInMag else null,
+                        reserveAmmo = if (hudState.weapon == hudState.secondaryWeapon) hudState.reserveAmmo else null,
+                        accent = secondaryApp.uiAccent,
                         onClick = {
-                            if (hudState.weapon != WeaponType.SHOTGUN) {
+                            if (hudState.weapon != hudState.secondaryWeapon) {
                                 viewModel.gameEngine.requestSwapWeapon()
                             }
                         },
@@ -578,12 +589,15 @@ fun GameScreenWrapper(
                 mapName = hudState.mapId.displayName,
                 difficultyLabel = hudState.activeBotDifficulty.label,
                 activeWeapon = hudState.weapon,
+                settings = settings,
                 activeSkin = settings.skinFor(hudState.weapon),
                 activeOperator = settings.operatorSkin,
                 cameraPerspective = settings.cameraPerspective,
                 shoulderOffset = settings.tppShoulderOffset,
                 onTogglePerspective = { viewModel.togglePerspective() },
                 onSwapShoulder = { viewModel.swapTppShoulder() },
+                onSelectFinishTier = viewModel::selectWeaponFinishTier,
+                onSelectOperatorTier = viewModel::selectOperatorTier,
                 onSelectSkin = viewModel::selectWeaponSkin,
                 onSelectOperator = viewModel::selectOperator,
                 onResume = { viewModel.setPaused(false) },
@@ -739,7 +753,7 @@ private fun CustomizableCombatHud(
         val adsDp = (58f * adsCfg.scale).dp
         val adsPx = with(density) { adsDp.toPx() }
         TapActionButton(
-            label = if (hudState.weapon == WeaponType.SNIPER) "SCOPE" else "ADS",
+            label = if (hudState.weapon.category == WeaponCategory.SNIPER) "SCOPE" else "ADS",
             icon = Icons.Default.GpsFixed,
             color = if (hudState.isAds) MythicGold else Color(0xFFE6EDF6),
             active = hudState.isAds,
@@ -1127,8 +1141,8 @@ private fun DynamicCrosshair(
             val cy = size.height / 2f
             val color = if (enemyUnder) CrimsonFire else Color.White.copy(alpha = 0.92f)
 
-            if (weapon == WeaponType.SHOTGUN) {
-                // CODM KRM-262 circular spread ring + cardinal ticks + center dot
+            if (weapon.category == WeaponCategory.SHOTGUN) {
+                // CODM circular shotgun spread ring + cardinal ticks + center dot
                 val ringRadius = (18f + spread * 12f).coerceIn(18f, 44f)
                 drawCircle(
                     color = color.copy(alpha = 0.82f),
@@ -1143,8 +1157,14 @@ private fun DynamicCrosshair(
                 drawLine(color, Offset(cx, cy + ringRadius - 2f), Offset(cx, cy + ringRadius + tick), strokeWidth = 2.2f)
                 drawCircle(color, radius = 2.4f, center = Offset(cx, cy))
             } else {
-                val gap = (8f * spread).coerceIn(6f, 28f)
-                val tick = 10f
+                val baseGap = when (weapon.category) {
+                    WeaponCategory.SNIPER -> 9f
+                    WeaponCategory.MARKSMAN -> 7f
+                    WeaponCategory.LMG -> 8.5f
+                    else -> 6.5f
+                }
+                val gap = (baseGap * spread).coerceIn(5f, 30f)
+                val tick = if (weapon.category == WeaponCategory.SNIPER) 12f else 9.5f
                 drawLine(color, Offset(cx - gap - tick, cy), Offset(cx - gap, cy), strokeWidth = 2.5f)
                 drawLine(color, Offset(cx + gap, cy), Offset(cx + gap + tick, cy), strokeWidth = 2.5f)
                 drawLine(color, Offset(cx, cy - gap - tick), Offset(cx, cy - gap), strokeWidth = 2.5f)
@@ -1291,7 +1311,7 @@ private fun SniperScopeOverlay(
             drawCircle(Color.White, 3.0f, Offset(cx, cy))
         }
         Text(
-            text = "DL-Q33 $skinLabel • 4.0x LOTUS OPTIC",
+            text = "$skinLabel • 4.0x OPTIC",
             fontFamily = JetBrainsMonoFamily,
             fontSize = 10.sp,
             color = MythicGold,
@@ -1299,6 +1319,43 @@ private fun SniperScopeOverlay(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 86.dp)
         )
+    }
+}
+
+@Composable
+private fun TacticalOpticOverlay(
+    alpha: Float,
+    opticAccent: Color,
+    isMarksman: Boolean
+) {
+    Canvas(modifier = Modifier.fillMaxSize().alpha(alpha)) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val lensR = size.minDimension * if (isMarksman) 0.34f else 0.38f
+
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f)),
+                center = Offset(cx, cy),
+                radius = lensR * 1.48f
+            )
+        )
+        drawCircle(
+            color = opticAccent.copy(alpha = 0.42f),
+            radius = lensR,
+            center = Offset(cx, cy),
+            style = Stroke(width = 2.4f)
+        )
+        drawCircle(
+            color = Color(0x99080B10),
+            radius = lensR + 4f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 6f)
+        )
+        // Precision holographic corner brackets
+        val b = lensR * 0.48f
+        drawLine(opticAccent.copy(alpha = 0.72f), Offset(cx - b, cy - 16f), Offset(cx - b, cy + 16f), strokeWidth = 2.0f)
+        drawLine(opticAccent.copy(alpha = 0.72f), Offset(cx + b, cy - 16f), Offset(cx + b, cy + 16f), strokeWidth = 2.0f)
     }
 }
 
@@ -1460,19 +1517,23 @@ private fun PauseOverlay(
     mapName: String,
     difficultyLabel: String,
     activeWeapon: WeaponType,
+    settings: GameSettings,
     activeSkin: WeaponSkin,
     activeOperator: OperatorSkin,
     cameraPerspective: CameraPerspective,
     shoulderOffset: Float,
     onTogglePerspective: () -> Unit,
     onSwapShoulder: () -> Unit,
+    onSelectFinishTier: (WeaponFinishTier) -> Unit,
+    onSelectOperatorTier: (OperatorTier) -> Unit,
     onSelectSkin: (WeaponSkin) -> Unit,
     onSelectOperator: (OperatorSkin) -> Unit,
     onResume: () -> Unit,
     onSettings: () -> Unit,
     onQuit: () -> Unit
 ) {
-    val skins = remember(activeWeapon) { WeaponSkin.forWeapon(activeWeapon) }
+    val customSkins = remember(activeWeapon) { WeaponSkin.forWeapon(activeWeapon) }
+    val activeAppearance = settings.resolveWeaponAppearance(activeWeapon)
     val isTpp = cameraPerspective == CameraPerspective.THIRD_PERSON
     Box(
         modifier = Modifier
@@ -1481,7 +1542,7 @@ private fun PauseOverlay(
         contentAlignment = Alignment.Center
     ) {
         Card(
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
+            modifier = Modifier.widthIn(max = 490.dp).fillMaxWidth(0.92f),
             colors = CardDefaults.cardColors(containerColor = TacticalSlate),
             border = BorderStroke(1.5.dp, ArmorBorder),
             shape = RoundedCornerShape(16.dp)
@@ -1534,68 +1595,124 @@ private fun PauseOverlay(
                     }
                 }
 
-                // Mid-match skin selector for instant 3D gun preview
+                // Weapon Finish Tier Selector (MYTHIC / OBSIDIAN GOLD / TACTICAL)
                 Text(
-                    text = "${activeWeapon.code} SKIN",
+                    text = "${activeWeapon.shortName.uppercase()} • ${activeAppearance.skinName.uppercase()}",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 10.sp,
-                    color = TextSecondary
+                    color = activeAppearance.uiAccent
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    skins.forEach { skin ->
-                        val selected = skin == activeSkin
+                    WeaponFinishTier.entries.forEach { tier ->
+                        val selected = tier == settings.weaponFinishTier
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { onSelectSkin(skin) }
-                                .testTag("pause_skin_${skin.name.lowercase()}"),
-                            color = if (selected) skin.uiAccent.copy(alpha = 0.26f) else VoidObsidian,
-                            border = BorderStroke(1.2.dp, if (selected) skin.uiAccent else ArmorBorder),
+                                .clickable { onSelectFinishTier(tier) },
+                            color = if (selected) activeAppearance.uiAccent.copy(alpha = 0.26f) else VoidObsidian,
+                            border = BorderStroke(1.2.dp, if (selected) activeAppearance.uiAccent else ArmorBorder),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = skin.skinName.uppercase(),
+                                text = tier.label,
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selected) skin.uiAccent else TextSecondary,
+                                color = if (selected) activeAppearance.uiAccent else TextSecondary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
                             )
                         }
                     }
                 }
 
-                // Quick Operator Switcher (visible immediately in 3rd Person!)
-                Text(
-                    text = "OPERATOR: ${activeOperator.opName} (${activeOperator.title.uppercase()})",
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 10.sp,
-                    color = activeOperator.uiAccent
-                )
+                if (customSkins.isNotEmpty() && settings.weaponFinishTier == WeaponFinishTier.MYTHIC) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        customSkins.forEach { skin ->
+                            val selected = skin == activeSkin
+                            Surface(
+                                modifier = Modifier
+                                    .clickable { onSelectSkin(skin) }
+                                    .testTag("pause_skin_${skin.name.lowercase()}"),
+                                color = if (selected) skin.uiAccent.copy(alpha = 0.26f) else VoidObsidian,
+                                border = BorderStroke(1.2.dp, if (selected) skin.uiAccent else ArmorBorder),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = skin.skinName.uppercase(),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) skin.uiAccent else TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Operator Tier + Horizontal Scrollable 24-Operator Switcher
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${activeOperator.opName} • ${activeOperator.title.uppercase()}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        color = activeOperator.uiAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OperatorTier.entries.forEach { opTier ->
+                            val sel = opTier == settings.operatorTier
+                            Surface(
+                                modifier = Modifier.clickable { onSelectOperatorTier(opTier) },
+                                color = if (sel) MythicGold.copy(alpha = 0.24f) else VoidObsidian,
+                                border = BorderStroke(1.dp, if (sel) MythicGold else ArmorBorder),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = opTier.label,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sel) MythicGold else TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OperatorSkin.entries.forEach { op ->
                         val sel = op == activeOperator
                         Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onSelectOperator(op) },
+                            modifier = Modifier.clickable { onSelectOperator(op) },
                             color = if (sel) op.uiAccent.copy(alpha = 0.28f) else VoidObsidian,
                             border = BorderStroke(1.dp, if (sel) op.uiAccent else ArmorBorder),
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = op.opName.take(4),
+                                text = op.opName,
                                 fontFamily = JetBrainsMonoFamily,
-                                fontSize = 8.sp,
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (sel) op.uiAccent else TextSecondary,
-                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                             )
                         }
                     }

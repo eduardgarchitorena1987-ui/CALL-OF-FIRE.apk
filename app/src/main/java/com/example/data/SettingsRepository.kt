@@ -13,11 +13,13 @@ import com.example.model.CameraPerspective
 import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.GraphicsQuality
-import com.example.model.GyroMode
 import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
 import com.example.model.OperatorSkin
+import com.example.model.OperatorTier
+import com.example.model.WeaponFinishTier
 import com.example.model.WeaponSkin
+import com.example.model.WeaponType
 import com.example.model.defaultHudLayout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,9 +35,6 @@ class SettingsRepository(private val context: Context) {
         val LOOK_SENS = floatPreferencesKey("look_sens")
         val ADS_SENS = floatPreferencesKey("ads_sens")
         val SNIPER_SENS = floatPreferencesKey("sniper_sens")
-        val GYRO_MODE = stringPreferencesKey("gyro_mode")
-        val GYRO_SENS = floatPreferencesKey("gyro_sens")
-        val INVERT_GYRO_Y = booleanPreferencesKey("invert_gyro_y")
         val GRAPHICS = stringPreferencesKey("graphics")
         val TARGET_FPS = intPreferencesKey("target_fps")
         val FOV = floatPreferencesKey("fov")
@@ -53,6 +52,10 @@ class SettingsRepository(private val context: Context) {
         val HITMARKER_SND = booleanPreferencesKey("hitmarker_snd")
         val AUTO_SPRINT = booleanPreferencesKey("auto_sprint")
         val LEFT_FIRE = booleanPreferencesKey("left_fire")
+        val PRIMARY_WEAPON = stringPreferencesKey("primary_weapon")
+        val SECONDARY_WEAPON = stringPreferencesKey("secondary_weapon")
+        val WEAPON_FINISH_TIER = stringPreferencesKey("weapon_finish_tier")
+        val OPERATOR_TIER = stringPreferencesKey("operator_tier")
         val SNIPER_SKIN = stringPreferencesKey("sniper_skin")
         val SHOTGUN_SKIN = stringPreferencesKey("shotgun_skin")
         val OPERATOR_SKIN = stringPreferencesKey("operator_skin")
@@ -78,10 +81,6 @@ class SettingsRepository(private val context: Context) {
             lookSensitivity = prefs[Keys.LOOK_SENS] ?: 1.0f,
             adsSensitivity = prefs[Keys.ADS_SENS] ?: 0.75f,
             sniperScopeSensitivity = prefs[Keys.SNIPER_SENS] ?: 0.52f,
-            gyroMode = prefs[Keys.GYRO_MODE]?.let { runCatching { GyroMode.valueOf(it) }.getOrNull() }
-                ?: GyroMode.ADS_ONLY,
-            gyroSensitivity = prefs[Keys.GYRO_SENS] ?: 1.15f,
-            invertGyroY = prefs[Keys.INVERT_GYRO_Y] ?: false,
             graphicsQuality = prefs[Keys.GRAPHICS]?.let {
                 runCatching { GraphicsQuality.valueOf(it) }.getOrNull()
             } ?: GraphicsQuality.HIGH,
@@ -103,6 +102,14 @@ class SettingsRepository(private val context: Context) {
             hitmarkerSound = prefs[Keys.HITMARKER_SND] ?: true,
             autoSprint = prefs[Keys.AUTO_SPRINT] ?: true,
             leftFireEnabled = prefs[Keys.LEFT_FIRE] ?: false,
+            primaryWeapon = prefs[Keys.PRIMARY_WEAPON]?.let { runCatching { WeaponType.valueOf(it) }.getOrNull() }
+                ?: WeaponType.M4,
+            secondaryWeapon = prefs[Keys.SECONDARY_WEAPON]?.let { runCatching { WeaponType.valueOf(it) }.getOrNull() }
+                ?: WeaponType.DL_Q33,
+            weaponFinishTier = prefs[Keys.WEAPON_FINISH_TIER]?.let { runCatching { WeaponFinishTier.valueOf(it) }.getOrNull() }
+                ?: WeaponFinishTier.MYTHIC,
+            operatorTier = prefs[Keys.OPERATOR_TIER]?.let { runCatching { OperatorTier.valueOf(it) }.getOrNull() }
+                ?: OperatorTier.MYTHIC,
             sniperSkin = prefs[Keys.SNIPER_SKIN]?.let { runCatching { WeaponSkin.valueOf(it) }.getOrNull() }
                 ?: WeaponSkin.SNIPER_LOTUS_FLAMES,
             shotgunSkin = prefs[Keys.SHOTGUN_SKIN]?.let { runCatching { WeaponSkin.valueOf(it) }.getOrNull() }
@@ -121,9 +128,6 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LOOK_SENS] = settings.lookSensitivity
             prefs[Keys.ADS_SENS] = settings.adsSensitivity
             prefs[Keys.SNIPER_SENS] = settings.sniperScopeSensitivity
-            prefs[Keys.GYRO_MODE] = settings.gyroMode.name
-            prefs[Keys.GYRO_SENS] = settings.gyroSensitivity
-            prefs[Keys.INVERT_GYRO_Y] = settings.invertGyroY
             prefs[Keys.GRAPHICS] = settings.graphicsQuality.name
             prefs[Keys.TARGET_FPS] = settings.targetFps
             prefs[Keys.FOV] = settings.fovDegrees
@@ -141,6 +145,10 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.HITMARKER_SND] = settings.hitmarkerSound
             prefs[Keys.AUTO_SPRINT] = settings.autoSprint
             prefs[Keys.LEFT_FIRE] = settings.leftFireEnabled
+            prefs[Keys.PRIMARY_WEAPON] = settings.primaryWeapon.name
+            prefs[Keys.SECONDARY_WEAPON] = settings.secondaryWeapon.name
+            prefs[Keys.WEAPON_FINISH_TIER] = settings.weaponFinishTier.name
+            prefs[Keys.OPERATOR_TIER] = settings.operatorTier.name
             prefs[Keys.SNIPER_SKIN] = settings.sniperSkin.name
             prefs[Keys.SHOTGUN_SKIN] = settings.shotgunSkin.name
             prefs[Keys.OPERATOR_SKIN] = settings.operatorSkin.name

@@ -163,10 +163,11 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun all_five_maps_and_seven_operators_work_in_engine() {
+    fun all_five_maps_and_24_mythic_operators_work_in_engine() {
         val maps = com.example.model.GameMapId.entries
         assertEquals(5, maps.size)
-        assertEquals(7, com.example.model.OperatorSkin.entries.size)
+        assertEquals(24, com.example.model.OperatorSkin.entries.size)
+        assertTrue(com.example.model.OperatorSkin.entries.all { it.title.startsWith("Mythic:") })
 
         val engine = GameEngine(TacticalAudioEngine())
         engine.settings = GameSettings(
@@ -189,10 +190,11 @@ class ExampleUnitTest {
 
             engine.startOfflineMatch(
                 difficulty = BotDifficulty.NORMAL,
-                playerWeapon = WeaponType.SNIPER,
+                playerWeapon = WeaponType.M4,
                 playerTeam = Team.BLUE,
                 targetScore = 40,
-                mapId = mapId
+                mapId = mapId,
+                secondaryWeapon = WeaponType.LOCUS
             )
 
             val hud = engine.captureHudState()
@@ -205,6 +207,52 @@ class ExampleUnitTest {
             assertEquals("VALKYRIE-99", localSnap.name)
             assertEquals(com.example.model.OperatorSkin.SIREN_VALKYRIE, localSnap.operatorSkin)
         }
+    }
+
+    @Test
+    fun thirty_codm_weapons_mythic_skins_and_auto_fire_work() {
+        assertEquals(30, WeaponType.entries.size)
+        assertEquals(7, WeaponType.byCategory(com.example.model.WeaponCategory.AR).size)
+        assertEquals(5, WeaponType.byCategory(com.example.model.WeaponCategory.SHOTGUN).size)
+        assertEquals(6, WeaponType.byCategory(com.example.model.WeaponCategory.SNIPER).size)
+        assertEquals(6, WeaponType.byCategory(com.example.model.WeaponCategory.LMG).size)
+        assertEquals(6, WeaponType.byCategory(com.example.model.WeaponCategory.MARKSMAN).size)
+        assertTrue(WeaponType.entries.all { it.mythicName.isNotBlank() })
+
+        val mythicSettings = GameSettings(
+            primaryWeapon = WeaponType.AK117,
+            secondaryWeapon = WeaponType.MG42,
+            weaponFinishTier = com.example.model.WeaponFinishTier.MYTHIC
+        )
+        val akApp = mythicSettings.resolveWeaponAppearance(WeaponType.AK117)
+        assertEquals("Grim Ending", akApp.skinName)
+        assertTrue(akApp.hasMythicCore)
+
+        val engine = GameEngine(TacticalAudioEngine())
+        engine.settings = mythicSettings
+        engine.startOfflineMatch(
+            difficulty = BotDifficulty.NORMAL,
+            playerWeapon = WeaponType.AK117,
+            playerTeam = Team.BLUE,
+            targetScore = 40,
+            mapId = com.example.model.GameMapId.CROSSFIRE,
+            secondaryWeapon = WeaponType.MG42
+        )
+
+        // Hold fire on automatic AR and verify sustained rounds fire cleanly
+        engine.setFireHeld(true)
+        repeat(15) { engine.step(0.02f) }
+        engine.setFireHeld(false)
+        val afterBurst = engine.captureHudState()
+        assertEquals(WeaponType.AK117, afterBurst.primaryWeapon)
+        assertEquals(WeaponType.MG42, afterBurst.secondaryWeapon)
+        assertTrue("Automatic AR should fire multiple rounds", afterBurst.ammoInMag <= 27)
+
+        // Swap to custom secondary LMG
+        engine.requestSwapWeapon()
+        engine.step(0.02f)
+        assertEquals(WeaponType.MG42, engine.captureHudState().weapon)
+        assertEquals(125, engine.captureHudState().ammoInMag)
     }
 
     @Test

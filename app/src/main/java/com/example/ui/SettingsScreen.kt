@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.sp
 import com.example.model.CameraPerspective
 import com.example.model.GameSettings
 import com.example.model.GraphicsQuality
-import com.example.model.GyroMode
 import com.example.model.HudButtonConfig
 import com.example.model.HudButtonId
 import com.example.ui.theme.ArmorBorder
@@ -84,7 +83,6 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: GameSettings,
-    gyroAvailable: Boolean,
     onUpdateSettings: ((GameSettings) -> GameSettings) -> Unit,
     onUpdateHudButton: (HudButtonId, HudButtonConfig) -> Unit,
     onResetHud: () -> Unit,
@@ -92,7 +90,7 @@ fun SettingsScreen(
 ) {
     BackHandler { onBack() }
 
-    val tabs = listOf("SENS & GYRO", "GRAPHICS & FPS", "HUD BUTTONS", "AUDIO")
+    val tabs = listOf("SENS & CAMERA", "GRAPHICS & FPS", "HUD BUTTONS", "AUDIO")
     var selectedTab by remember { mutableIntStateOf(0) }
 
     Box(
@@ -174,7 +172,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (selectedTab) {
-                    0 -> SensitivityAndGyroTab(settings, gyroAvailable, onUpdateSettings)
+                    0 -> SensitivityAndCameraTab(settings, onUpdateSettings)
                     1 -> GraphicsAndFpsTab(settings, onUpdateSettings)
                     2 -> HudLayoutEditorTab(settings, onUpdateSettings, onUpdateHudButton, onResetHud)
                     3 -> AudioTab(settings, onUpdateSettings)
@@ -186,9 +184,8 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SensitivityAndGyroTab(
+private fun SensitivityAndCameraTab(
     settings: GameSettings,
-    gyroAvailable: Boolean,
     onUpdate: ((GameSettings) -> GameSettings) -> Unit
 ) {
     SettingsSectionCard("OPERATOR PROFILE") {
@@ -288,61 +285,6 @@ private fun SensitivityAndGyroTab(
             range = 0.15f..1.80f,
             valueLabel = "${"%.2f".format(settings.sniperScopeSensitivity)}x"
         ) { v -> onUpdate { it.copy(sniperScopeSensitivity = v) } }
-    }
-
-    SettingsSectionCard("GYROSCOPE AIMING") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Gyro Sensor Status", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
-            Text(
-                text = if (gyroAvailable) "HARDWARE READY" else "NOT DETECTED",
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
-                color = if (gyroAvailable) TacticalGreen else CrimsonFire
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GyroMode.entries.forEach { mode ->
-                val active = mode == settings.gyroMode
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onUpdate { it.copy(gyroMode = mode) } }
-                        .testTag("gyro_mode_${mode.name.lowercase()}"),
-                    color = if (active) VanguardBlue.copy(alpha = 0.22f) else VoidObsidian,
-                    border = BorderStroke(1.dp, if (active) VanguardBlue else ArmorBorder),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = mode.label.uppercase(),
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
-                            color = if (active) VanguardBlue else TextSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        SettingSliderRow(
-            label = "Gyroscope Sensitivity",
-            value = settings.gyroSensitivity,
-            range = 0.20f..2.60f,
-            valueLabel = "${"%.2f".format(settings.gyroSensitivity)}x"
-        ) { v -> onUpdate { it.copy(gyroSensitivity = v) } }
-
-        SettingSwitchRow(
-            label = "Invert Gyro Y-Axis",
-            checked = settings.invertGyroY
-        ) { onUpdate { it.copy(invertGyroY = !it.invertGyroY) } }
     }
 }
 

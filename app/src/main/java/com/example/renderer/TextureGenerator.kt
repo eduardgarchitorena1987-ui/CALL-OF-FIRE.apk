@@ -10,6 +10,7 @@ import android.opengl.GLES30
 import android.opengl.GLUtils
 import com.example.R
 import com.example.map.MapMaterial
+import com.example.model.WeaponCategory
 import com.example.model.WeaponSkin
 import com.example.model.WeaponType
 import kotlin.random.Random
@@ -72,6 +73,119 @@ object TextureGenerator {
         }
     }
 
+    fun loadCategoryWeaponTextures(): Map<WeaponCategory, Int> {
+        return WeaponCategory.entries.associateWith { cat ->
+            val bmp = generateCategoryWeaponBitmap(cat)
+            val texId = uploadTexture(bmp, repeat = true)
+            bmp.recycle()
+            texId
+        }
+    }
+
+    private fun generateCategoryWeaponBitmap(category: WeaponCategory): Bitmap {
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rng = Random(category.ordinal * 2113 + 79)
+
+        // Neutral brushed gunmetal base so uColor tints accurately without milky washout
+        canvas.drawColor(Color.rgb(192, 196, 202))
+
+        // Fine CNC-machined brushed steel grain
+        paint.strokeWidth = 1.2f
+        for (y in 0 until size step 2) {
+            val v = (188 + rng.nextInt(-14, 14)).coerceIn(148, 226)
+            paint.color = Color.argb(54, v, v, v + 2)
+            canvas.drawLine(0f, y.toFloat(), size.toFloat(), y.toFloat(), paint)
+        }
+
+        // Subtle matte parkerized micro-speckle for realistic metal roughness
+        for (i in 0 until 420) {
+            val s = rng.nextInt(145, 215)
+            paint.color = Color.argb(24, s, s, s)
+            canvas.drawRect(
+                rng.nextFloat() * size,
+                rng.nextFloat() * size,
+                rng.nextFloat() * size + 2f,
+                rng.nextFloat() * size + 2f,
+                paint
+            )
+        }
+
+        when (category) {
+            WeaponCategory.SNIPER -> {
+                // Precision CNC fluted receiver & subtle satin bevel lines
+                paint.color = Color.argb(62, 120, 126, 136)
+                canvas.drawRect(0f, 148f, size.toFloat(), size.toFloat(), paint)
+                paint.color = Color.argb(120, 64, 68, 76)
+                paint.strokeWidth = 2.4f
+                canvas.drawLine(0f, 64f, size.toFloat(), 64f, paint)
+                canvas.drawLine(0f, 148f, size.toFloat(), 148f, paint)
+                // Takedown pin & bolt recess shading
+                for (x in 48 until size step 80) {
+                    paint.color = Color.argb(115, 58, 62, 70)
+                    canvas.drawCircle(x.toFloat(), 112f, 3.2f, paint)
+                }
+            }
+            WeaponCategory.SHOTGUN -> {
+                // Matte combat steel upper + stippled polymer forend texture
+                paint.color = Color.argb(68, 92, 96, 102)
+                canvas.drawRect(0f, 156f, size.toFloat(), size.toFloat(), paint)
+                paint.color = Color.argb(115, 48, 52, 58)
+                paint.strokeWidth = 2.5f
+                canvas.drawLine(0f, 52f, size.toFloat(), 52f, paint)
+                canvas.drawLine(0f, 156f, size.toFloat(), 156f, paint)
+                for (x in 24 until size step 16) {
+                    paint.color = Color.argb(46, 70, 74, 80)
+                    canvas.drawLine(x.toFloat(), 164f, x.toFloat(), 246f, paint)
+                }
+            }
+            WeaponCategory.AR -> {
+                // Forged AR upper/lower seam + subtle woven polymer/carbon grip finish
+                paint.strokeWidth = 1.5f
+                for (y in 0 until size step 8) {
+                    for (x in 0 until size step 8) {
+                        val shade = if (((x + y) / 8) % 2 == 0) 172 else 206
+                        paint.color = Color.argb(30, shade, shade, shade)
+                        canvas.drawRect(x.toFloat(), y.toFloat(), x + 5f, y + 5f, paint)
+                    }
+                }
+                paint.color = Color.argb(125, 54, 58, 66)
+                paint.strokeWidth = 2.6f
+                canvas.drawLine(0f, 44f, size.toFloat(), 44f, paint)
+                canvas.drawLine(0f, 160f, size.toFloat(), 160f, paint)
+                canvas.drawCircle(52f, 134f, 3.2f, paint)
+                canvas.drawCircle(186f, 134f, 3.2f, paint)
+            }
+            WeaponCategory.LMG -> {
+                // Heavy stamped steel feed-cover ribs & machined receiver rivets
+                paint.color = Color.argb(64, 82, 86, 94)
+                for (x in 20 until size step 28) {
+                    canvas.drawRect(x.toFloat(), 30f, x + 10f, 96f, paint)
+                }
+                paint.color = Color.argb(130, 48, 52, 58)
+                paint.strokeWidth = 2.6f
+                canvas.drawLine(0f, 132f, size.toFloat(), 132f, paint)
+                for (x in 28 until size step 52) {
+                    canvas.drawCircle(x.toFloat(), 148f, 3.0f, paint)
+                }
+            }
+            WeaponCategory.MARKSMAN -> {
+                // Satin blued barrel & stock wood/polymer grain lines
+                paint.strokeWidth = 2.0f
+                for (y in 18 until size step 18) {
+                    paint.color = Color.argb(44, 118, 122, 128)
+                    canvas.drawLine(0f, y.toFloat(), size.toFloat(), y + (rng.nextFloat() - 0.5f) * 3f, paint)
+                }
+                paint.color = Color.argb(115, 62, 64, 68)
+                paint.strokeWidth = 2.4f
+                canvas.drawLine(0f, 124f, size.toFloat(), 124f, paint)
+            }
+        }
+        return bmp
+    }
+
     private fun generateWeaponSkinBitmap(skin: WeaponSkin): Bitmap {
         val size = 256
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -94,11 +208,11 @@ object TextureGenerator {
         canvas.drawColor(toColor(bR, bG, bB))
 
         // Brushed anodized metallic micro-grain
-        paint.strokeWidth = 1.5f
+        paint.strokeWidth = 1.4f
         for (y in 0 until size step 2) {
-            val delta = rng.nextInt(-18, 18)
+            val delta = rng.nextInt(-14, 14)
             paint.color = Color.argb(
-                36,
+                38,
                 ((bR * 255f).toInt() + delta).coerceIn(0, 255),
                 ((bG * 255f).toInt() + delta).coerceIn(0, 255),
                 ((bB * 255f).toInt() + delta).coerceIn(0, 255)
@@ -106,49 +220,30 @@ object TextureGenerator {
             canvas.drawLine(0f, y.toFloat(), size.toFloat(), y.toFloat(), paint)
         }
 
-        if (skin.weapon == WeaponType.SNIPER) {
-            // Crystalline shards & glowing lotus filigree veins
-            for (i in 0 until 26) {
-                paint.color = toColor(aR, aG, aB, rng.nextInt(45, 130))
-                val cx = rng.nextFloat() * size
-                val cy = rng.nextFloat() * size
-                val w = rng.nextFloat() * 58f + 16f
-                val h = rng.nextFloat() * 24f + 6f
-                canvas.drawRect(cx, cy, cx + w, cy + h, paint)
-            }
-            paint.color = toColor(tR, tG, tB, 210)
-            paint.strokeWidth = 3.2f
-            for (i in 0 until 12) {
-                val y = 18f + i * 20f
-                canvas.drawLine(0f, y, size.toFloat(), y + (rng.nextFloat() - 0.5f) * 26f, paint)
-            }
-            // Inner glowing plasma trace line
-            paint.color = toColor(gR, gG, gB, 230)
-            paint.strokeWidth = 4f
-            canvas.drawLine(0f, 128f, size.toFloat(), 128f, paint)
-        } else {
-            // Mecha armor panel seams, beveled diagonal hazard stripes & cooling grille
-            paint.color = toColor(aR, aG, aB, 210)
-            canvas.drawRect(0f, 152f, size.toFloat(), size.toFloat(), paint)
+        // Clean two-tone lower receiver & precision machined panel seams
+        paint.color = toColor(aR, aG, aB, 185)
+        canvas.drawRect(0f, 164f, size.toFloat(), size.toFloat(), paint)
 
-            paint.color = toColor(tR, tG, tB, 235)
-            paint.strokeWidth = 5f
-            canvas.drawLine(0f, 150f, size.toFloat(), 150f, paint)
-            canvas.drawLine(0f, 34f, size.toFloat(), 34f, paint)
+        paint.color = Color.argb(170, 20, 24, 28)
+        paint.strokeWidth = 2.4f
+        canvas.drawLine(0f, 44f, size.toFloat(), 44f, paint)
+        canvas.drawLine(0f, 162f, size.toFloat(), 162f, paint)
 
-            // Precision armor seams & rivets
-            paint.color = Color.argb(175, 18, 22, 26)
-            paint.strokeWidth = 2.6f
-            for (x in 32 until size step 64) {
-                canvas.drawLine(x.toFloat(), 0f, x - 24f, size.toFloat(), paint)
-                canvas.drawCircle(x - 8f, 48f, 3.2f, paint)
-                canvas.drawCircle(x - 16f, 136f, 3.2f, paint)
-            }
-            // Glowing thruster energy seam
-            paint.color = toColor(gR, gG, gB, 215)
-            paint.strokeWidth = 4.5f
-            canvas.drawLine(18f, 94f, 148f, 94f, paint)
+        // Precision metallic pinstripe & takedown pins
+        paint.color = toColor(tR, tG, tB, 210)
+        paint.strokeWidth = 2.2f
+        canvas.drawLine(0f, 156f, size.toFloat(), 156f, paint)
+
+        paint.color = Color.argb(165, 22, 24, 28)
+        for (x in 42 until size step 72) {
+            canvas.drawCircle(x.toFloat(), 126f, 3.0f, paint)
         }
+
+        // Subtle recessed glowing seam along upper receiver
+        paint.color = toColor(gR, gG, gB, 145)
+        paint.strokeWidth = 2.0f
+        canvas.drawLine(24f, 92f, 180f, 92f, paint)
+
         return bmp
     }
 

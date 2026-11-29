@@ -56,12 +56,15 @@ class MainActivity : ComponentActivity() {
 
                 when (screen) {
                     AppScreen.HOME -> HomeScreen(
-                        selectedWeapon = selectedWeapon,
+                        selectedWeapon = settings.primaryWeapon,
                         selectedDifficulty = selectedDifficulty,
                         selectedTeam = selectedTeam,
                         selectedScoreLimit = selectedScoreLimit,
                         settings = settings,
-                        onSelectWeapon = vm::selectWeapon,
+                        onSelectWeapon = vm::selectPrimaryWeapon,
+                        onSelectSecondaryWeapon = vm::selectSecondaryWeapon,
+                        onSelectFinishTier = vm::selectWeaponFinishTier,
+                        onSelectOperatorTier = vm::selectOperatorTier,
                         onSelectSkin = vm::selectWeaponSkin,
                         onSelectOperator = vm::selectOperator,
                         onSelectMap = vm::selectMap,
@@ -88,7 +91,6 @@ class MainActivity : ComponentActivity() {
 
                     AppScreen.SETTINGS -> SettingsScreen(
                         settings = settings,
-                        gyroAvailable = vm.gyroController.isAvailable,
                         onUpdateSettings = vm::updateSettings,
                         onUpdateHudButton = vm::updateHudButton,
                         onResetHud = vm::resetHudLayout,

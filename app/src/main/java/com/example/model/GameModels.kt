@@ -8,10 +8,35 @@ import com.example.ui.theme.PhantomRed
 import com.example.ui.theme.TacticalGreen
 import com.example.ui.theme.VanguardBlue
 
+enum class WeaponCategory(
+    val label: String,
+    val shortCode: String,
+    val accent: Color
+) {
+    AR("Assault Rifles", "AR", VanguardBlue),
+    SHOTGUN("Shotguns", "SG", EmberOrange),
+    SNIPER("Sniper Rifles", "SR", CrimsonFire),
+    LMG("Light Machine Guns", "LMG", MythicGold),
+    MARKSMAN("Marksman Rifles", "MR", TacticalGreen)
+}
+
+enum class WeaponFinishTier(val label: String) {
+    MYTHIC("MYTHIC"),
+    GOLD_OBSIDIAN("OBSIDIAN GOLD"),
+    STANDARD("TACTICAL")
+}
+
+enum class OperatorTier(val label: String) {
+    MYTHIC("MYTHIC"),
+    TACTICAL("TACTICAL")
+}
+
 enum class WeaponType(
-    val displayName: String,
+    val shortName: String,
+    val mythicName: String,
+    val category: WeaponCategory,
     val subtitle: String,
-    val code: String,
+    val isAutomatic: Boolean,
     val magSize: Int,
     val reserveAmmo: Int,
     val fireIntervalSec: Float,
@@ -29,54 +54,483 @@ enum class WeaponType(
     val statRange: Float,
     val statFireRate: Float,
     val statMobility: Float,
-    val statControl: Float
+    val statControl: Float,
+    val baseRgb: Triple<Float, Float, Float>,
+    val accentRgb: Triple<Float, Float, Float>,
+    val trimRgb: Triple<Float, Float, Float>,
+    val glowRgb: Triple<Float, Float, Float>,
+    val uiAccent: Color
 ) {
-    SNIPER(
-        displayName = "DL-Q33 LOTUS FLAMES",
-        subtitle = "Mythic Bolt-Action Sniper Rifle",
-        code = "SNIPER",
-        magSize = 5,
-        reserveAmmo = 30,
-        fireIntervalSec = 1.05f,
-        reloadDurationSec = 2.0f,
-        baseDamage = 120,
-        headshotMultiplier = 2.4f,
-        pellets = 1,
-        hipSpreadRad = 0.020f,
-        adsSpreadRad = 0.0004f,
-        adsFovDeg = 22f,
-        recoilPitchDeg = 4.2f,
-        recoilYawDeg = 0.8f,
-        maxRange = 140f,
-        statDamage = 0.96f,
-        statRange = 0.98f,
-        statFireRate = 0.34f,
-        statMobility = 0.56f,
-        statControl = 0.62f
+    // === ASSAULT RIFLES (7) ===
+    M4(
+        shortName = "M4",
+        mythicName = "Void Sovereign",
+        category = WeaponCategory.AR,
+        subtitle = "Balanced Modular Tactical Carbine",
+        isAutomatic = true,
+        magSize = 30, reserveAmmo = 150, fireIntervalSec = 0.088f, reloadDurationSec = 1.65f,
+        baseDamage = 32, headshotMultiplier = 1.45f, pellets = 1,
+        hipSpreadRad = 0.028f, adsSpreadRad = 0.0022f, adsFovDeg = 54f,
+        recoilPitchDeg = 0.82f, recoilYawDeg = 0.34f, maxRange = 95f,
+        statDamage = 0.62f, statRange = 0.66f, statFireRate = 0.72f, statMobility = 0.78f, statControl = 0.84f,
+        baseRgb = Triple(0.14f, 0.16f, 0.22f), accentRgb = Triple(0.10f, 0.66f, 0.96f),
+        trimRgb = Triple(0.92f, 0.78f, 0.26f), glowRgb = Triple(0.22f, 0.90f, 1.0f),
+        uiAccent = VanguardBlue
     ),
-    SHOTGUN(
-        displayName = "KRM-262 GLORIOUS BLAZE",
-        subtitle = "Mythic Mecha Pump Shotgun",
-        code = "SHOTGUN",
-        magSize = 8,
-        reserveAmmo = 40,
-        fireIntervalSec = 0.72f,
-        reloadDurationSec = 1.75f,
-        baseDamage = 26,
-        headshotMultiplier = 1.65f,
-        pellets = 10,
-        hipSpreadRad = 0.048f,
-        adsSpreadRad = 0.026f,
-        adsFovDeg = 56f,
-        recoilPitchDeg = 3.1f,
-        recoilYawDeg = 1.2f,
-        maxRange = 34f,
-        statDamage = 0.92f,
-        statRange = 0.36f,
-        statFireRate = 0.52f,
-        statMobility = 0.88f,
-        statControl = 0.78f
-    )
+    AK47(
+        shortName = "AK-47",
+        mythicName = "Radiance",
+        category = WeaponCategory.AR,
+        subtitle = "High-Caliber Heavy Assault Rifle",
+        isAutomatic = true,
+        magSize = 30, reserveAmmo = 150, fireIntervalSec = 0.108f, reloadDurationSec = 1.85f,
+        baseDamage = 40, headshotMultiplier = 1.55f, pellets = 1,
+        hipSpreadRad = 0.034f, adsSpreadRad = 0.0028f, adsFovDeg = 54f,
+        recoilPitchDeg = 1.25f, recoilYawDeg = 0.52f, maxRange = 102f,
+        statDamage = 0.78f, statRange = 0.74f, statFireRate = 0.58f, statMobility = 0.70f, statControl = 0.64f,
+        baseRgb = Triple(0.18f, 0.12f, 0.12f), accentRgb = Triple(0.90f, 0.24f, 0.12f),
+        trimRgb = Triple(0.98f, 0.74f, 0.22f), glowRgb = Triple(1.0f, 0.54f, 0.12f),
+        uiAccent = EmberOrange
+    ),
+    AK117(
+        shortName = "AK117",
+        mythicName = "Grim Ending",
+        category = WeaponCategory.AR,
+        subtitle = "High-ROF Mythic Demon Carbine",
+        isAutomatic = true,
+        magSize = 30, reserveAmmo = 150, fireIntervalSec = 0.078f, reloadDurationSec = 1.70f,
+        baseDamage = 29, headshotMultiplier = 1.45f, pellets = 1,
+        hipSpreadRad = 0.030f, adsSpreadRad = 0.0025f, adsFovDeg = 54f,
+        recoilPitchDeg = 0.88f, recoilYawDeg = 0.42f, maxRange = 90f,
+        statDamage = 0.58f, statRange = 0.60f, statFireRate = 0.82f, statMobility = 0.80f, statControl = 0.74f,
+        baseRgb = Triple(0.14f, 0.10f, 0.16f), accentRgb = Triple(0.84f, 0.12f, 0.24f),
+        trimRgb = Triple(0.68f, 0.28f, 0.94f), glowRgb = Triple(1.0f, 0.24f, 0.36f),
+        uiAccent = CrimsonFire
+    ),
+    KILO_141(
+        shortName = "Kilo 141",
+        mythicName = "Demonsong",
+        category = WeaponCategory.AR,
+        subtitle = "Precision Zero-Drift Assault Rifle",
+        isAutomatic = true,
+        magSize = 35, reserveAmmo = 175, fireIntervalSec = 0.088f, reloadDurationSec = 1.75f,
+        baseDamage = 34, headshotMultiplier = 1.50f, pellets = 1,
+        hipSpreadRad = 0.026f, adsSpreadRad = 0.0018f, adsFovDeg = 52f,
+        recoilPitchDeg = 0.78f, recoilYawDeg = 0.26f, maxRange = 104f,
+        statDamage = 0.68f, statRange = 0.74f, statFireRate = 0.72f, statMobility = 0.74f, statControl = 0.86f,
+        baseRgb = Triple(0.10f, 0.10f, 0.13f), accentRgb = Triple(0.88f, 0.14f, 0.18f),
+        trimRgb = Triple(0.92f, 0.82f, 0.72f), glowRgb = Triple(1.0f, 0.18f, 0.26f),
+        uiAccent = PhantomRed
+    ),
+    GRAU_556(
+        shortName = "Grau 5.56",
+        mythicName = "Phantom Spire",
+        category = WeaponCategory.AR,
+        subtitle = "Agile Lightweight Stealth Rifle",
+        isAutomatic = true,
+        magSize = 30, reserveAmmo = 150, fireIntervalSec = 0.082f, reloadDurationSec = 1.55f,
+        baseDamage = 31, headshotMultiplier = 1.45f, pellets = 1,
+        hipSpreadRad = 0.025f, adsSpreadRad = 0.0019f, adsFovDeg = 54f,
+        recoilPitchDeg = 0.74f, recoilYawDeg = 0.28f, maxRange = 96f,
+        statDamage = 0.61f, statRange = 0.68f, statFireRate = 0.78f, statMobility = 0.84f, statControl = 0.85f,
+        baseRgb = Triple(0.20f, 0.24f, 0.30f), accentRgb = Triple(0.14f, 0.82f, 0.94f),
+        trimRgb = Triple(0.86f, 0.92f, 0.98f), glowRgb = Triple(0.26f, 0.96f, 1.0f),
+        uiAccent = Color(0xFF22D3EE)
+    ),
+    M13(
+        shortName = "M13",
+        mythicName = "Morningstar",
+        category = WeaponCategory.AR,
+        subtitle = "Hyper-Velocity Tungsten Core Rifle",
+        isAutomatic = true,
+        magSize = 40, reserveAmmo = 200, fireIntervalSec = 0.068f, reloadDurationSec = 1.72f,
+        baseDamage = 28, headshotMultiplier = 1.50f, pellets = 1,
+        hipSpreadRad = 0.027f, adsSpreadRad = 0.0020f, adsFovDeg = 53f,
+        recoilPitchDeg = 0.72f, recoilYawDeg = 0.30f, maxRange = 94f,
+        statDamage = 0.57f, statRange = 0.65f, statFireRate = 0.90f, statMobility = 0.78f, statControl = 0.82f,
+        baseRgb = Triple(0.74f, 0.76f, 0.80f), accentRgb = Triple(0.92f, 0.18f, 0.22f),
+        trimRgb = Triple(0.18f, 0.20f, 0.24f), glowRgb = Triple(1.0f, 0.34f, 0.22f),
+        uiAccent = CrimsonFire
+    ),
+    KRIG_6(
+        shortName = "Krig 6",
+        mythicName = "Ice Drake",
+        category = WeaponCategory.AR,
+        subtitle = "Cryo Dragon Forged Assault Rifle",
+        isAutomatic = true,
+        magSize = 30, reserveAmmo = 150, fireIntervalSec = 0.092f, reloadDurationSec = 1.68f,
+        baseDamage = 35, headshotMultiplier = 1.52f, pellets = 1,
+        hipSpreadRad = 0.027f, adsSpreadRad = 0.0017f, adsFovDeg = 52f,
+        recoilPitchDeg = 0.80f, recoilYawDeg = 0.25f, maxRange = 102f,
+        statDamage = 0.70f, statRange = 0.72f, statFireRate = 0.68f, statMobility = 0.76f, statControl = 0.85f,
+        baseRgb = Triple(0.12f, 0.22f, 0.36f), accentRgb = Triple(0.24f, 0.76f, 0.98f),
+        trimRgb = Triple(0.84f, 0.94f, 1.0f), glowRgb = Triple(0.32f, 0.92f, 1.0f),
+        uiAccent = VanguardBlue
+    ),
+
+    // === SHOTGUNS (5) ===
+    KRM_262(
+        shortName = "KRM-262",
+        mythicName = "Glorious Blaze",
+        category = WeaponCategory.SHOTGUN,
+        subtitle = "Mythic Mecha 12-Gauge Pump Shotgun",
+        isAutomatic = false,
+        magSize = 8, reserveAmmo = 40, fireIntervalSec = 0.72f, reloadDurationSec = 1.75f,
+        baseDamage = 26, headshotMultiplier = 1.65f, pellets = 10,
+        hipSpreadRad = 0.048f, adsSpreadRad = 0.026f, adsFovDeg = 56f,
+        recoilPitchDeg = 3.1f, recoilYawDeg = 1.2f, maxRange = 34f,
+        statDamage = 0.92f, statRange = 0.36f, statFireRate = 0.52f, statMobility = 0.88f, statControl = 0.78f,
+        baseRgb = Triple(0.36f, 0.40f, 0.29f), accentRgb = Triple(0.17f, 0.21f, 0.30f),
+        trimRgb = Triple(0.92f, 0.17f, 0.15f), glowRgb = Triple(1.0f, 0.56f, 0.12f),
+        uiAccent = EmberOrange
+    ),
+    BY15(
+        shortName = "BY15",
+        mythicName = "Crimson Hellfire",
+        category = WeaponCategory.SHOTGUN,
+        subtitle = "Long-Range Tight Choke Pump Shotgun",
+        isAutomatic = false,
+        magSize = 8, reserveAmmo = 40, fireIntervalSec = 0.76f, reloadDurationSec = 1.80f,
+        baseDamage = 28, headshotMultiplier = 1.68f, pellets = 9,
+        hipSpreadRad = 0.044f, adsSpreadRad = 0.021f, adsFovDeg = 54f,
+        recoilPitchDeg = 3.3f, recoilYawDeg = 1.0f, maxRange = 38f,
+        statDamage = 0.94f, statRange = 0.44f, statFireRate = 0.48f, statMobility = 0.86f, statControl = 0.75f,
+        baseRgb = Triple(0.13f, 0.13f, 0.16f), accentRgb = Triple(0.88f, 0.14f, 0.18f),
+        trimRgb = Triple(0.96f, 0.74f, 0.22f), glowRgb = Triple(1.0f, 0.32f, 0.16f),
+        uiAccent = CrimsonFire
+    ),
+    HS0405(
+        shortName = "HS0405",
+        mythicName = "Thunderstrike",
+        category = WeaponCategory.SHOTGUN,
+        subtitle = "Devastating Lever-Action 1-Tap Shotgun",
+        isAutomatic = false,
+        magSize = 6, reserveAmmo = 36, fireIntervalSec = 0.92f, reloadDurationSec = 1.95f,
+        baseDamage = 32, headshotMultiplier = 1.75f, pellets = 10,
+        hipSpreadRad = 0.046f, adsSpreadRad = 0.022f, adsFovDeg = 55f,
+        recoilPitchDeg = 3.9f, recoilYawDeg = 1.1f, maxRange = 36f,
+        statDamage = 0.99f, statRange = 0.40f, statFireRate = 0.36f, statMobility = 0.82f, statControl = 0.68f,
+        baseRgb = Triple(0.22f, 0.26f, 0.32f), accentRgb = Triple(0.96f, 0.78f, 0.20f),
+        trimRgb = Triple(0.24f, 0.78f, 1.0f), glowRgb = Triple(1.0f, 0.86f, 0.28f),
+        uiAccent = MythicGold
+    ),
+    JAK12(
+        shortName = "JAK-12",
+        mythicName = "Molten Shredder",
+        category = WeaponCategory.SHOTGUN,
+        subtitle = "Full-Auto Drum-Fed CQB Shotgun",
+        isAutomatic = true,
+        magSize = 12, reserveAmmo = 60, fireIntervalSec = 0.21f, reloadDurationSec = 2.05f,
+        baseDamage = 15, headshotMultiplier = 1.45f, pellets = 8,
+        hipSpreadRad = 0.064f, adsSpreadRad = 0.040f, adsFovDeg = 58f,
+        recoilPitchDeg = 1.9f, recoilYawDeg = 0.9f, maxRange = 26f,
+        statDamage = 0.82f, statRange = 0.26f, statFireRate = 0.84f, statMobility = 0.76f, statControl = 0.66f,
+        baseRgb = Triple(0.16f, 0.14f, 0.14f), accentRgb = Triple(0.94f, 0.38f, 0.10f),
+        trimRgb = Triple(0.98f, 0.76f, 0.22f), glowRgb = Triple(1.0f, 0.44f, 0.10f),
+        uiAccent = EmberOrange
+    ),
+    R9_0(
+        shortName = "R9-0",
+        mythicName = "Twin Serpent",
+        category = WeaponCategory.SHOTGUN,
+        subtitle = "Double-Barrel Rapid Follow-Up Shotgun",
+        isAutomatic = false,
+        magSize = 10, reserveAmmo = 50, fireIntervalSec = 0.42f, reloadDurationSec = 1.90f,
+        baseDamage = 21, headshotMultiplier = 1.55f, pellets = 9,
+        hipSpreadRad = 0.052f, adsSpreadRad = 0.030f, adsFovDeg = 56f,
+        recoilPitchDeg = 2.5f, recoilYawDeg = 1.0f, maxRange = 32f,
+        statDamage = 0.88f, statRange = 0.34f, statFireRate = 0.66f, statMobility = 0.84f, statControl = 0.74f,
+        baseRgb = Triple(0.10f, 0.22f, 0.18f), accentRgb = Triple(0.18f, 0.86f, 0.54f),
+        trimRgb = Triple(0.88f, 0.78f, 0.28f), glowRgb = Triple(0.24f, 1.0f, 0.62f),
+        uiAccent = TacticalGreen
+    ),
+
+    // === SNIPER RIFLES (6) ===
+    DL_Q33(
+        shortName = "DL Q33",
+        mythicName = "Lotus Flames",
+        category = WeaponCategory.SNIPER,
+        subtitle = "Mythic .50 Bolt-Action Sniper Rifle",
+        isAutomatic = false,
+        magSize = 5, reserveAmmo = 30, fireIntervalSec = 1.05f, reloadDurationSec = 2.0f,
+        baseDamage = 120, headshotMultiplier = 2.4f, pellets = 1,
+        hipSpreadRad = 0.020f, adsSpreadRad = 0.0004f, adsFovDeg = 22f,
+        recoilPitchDeg = 4.2f, recoilYawDeg = 0.8f, maxRange = 140f,
+        statDamage = 0.96f, statRange = 0.98f, statFireRate = 0.34f, statMobility = 0.56f, statControl = 0.62f,
+        baseRgb = Triple(0.84f, 0.80f, 0.82f), accentRgb = Triple(0.88f, 0.14f, 0.20f),
+        trimRgb = Triple(0.96f, 0.78f, 0.24f), glowRgb = Triple(1.0f, 0.46f, 0.12f),
+        uiAccent = CrimsonFire
+    ),
+    LOCUS(
+        shortName = "Locus",
+        mythicName = "Electron Nova",
+        category = WeaponCategory.SNIPER,
+        subtitle = "Fast-ADS Quickscope Bolt Sniper",
+        isAutomatic = false,
+        magSize = 6, reserveAmmo = 36, fireIntervalSec = 0.92f, reloadDurationSec = 1.85f,
+        baseDamage = 112, headshotMultiplier = 2.4f, pellets = 1,
+        hipSpreadRad = 0.018f, adsSpreadRad = 0.0004f, adsFovDeg = 24f,
+        recoilPitchDeg = 3.8f, recoilYawDeg = 0.7f, maxRange = 135f,
+        statDamage = 0.92f, statRange = 0.94f, statFireRate = 0.42f, statMobility = 0.68f, statControl = 0.66f,
+        baseRgb = Triple(0.14f, 0.20f, 0.30f), accentRgb = Triple(0.10f, 0.68f, 0.98f),
+        trimRgb = Triple(0.82f, 0.92f, 1.0f), glowRgb = Triple(0.20f, 0.94f, 1.0f),
+        uiAccent = VanguardBlue
+    ),
+    HDR(
+        shortName = "HDR",
+        mythicName = "Orbital Rail",
+        category = WeaponCategory.SNIPER,
+        subtitle = "Zero-Drop Heavy Anti-Materiel Sniper",
+        isAutomatic = false,
+        magSize = 5, reserveAmmo = 25, fireIntervalSec = 1.24f, reloadDurationSec = 2.25f,
+        baseDamage = 135, headshotMultiplier = 2.6f, pellets = 1,
+        hipSpreadRad = 0.024f, adsSpreadRad = 0.0002f, adsFovDeg = 18f,
+        recoilPitchDeg = 4.6f, recoilYawDeg = 0.6f, maxRange = 160f,
+        statDamage = 0.99f, statRange = 1.00f, statFireRate = 0.26f, statMobility = 0.44f, statControl = 0.68f,
+        baseRgb = Triple(0.14f, 0.15f, 0.18f), accentRgb = Triple(0.94f, 0.68f, 0.16f),
+        trimRgb = Triple(0.98f, 0.84f, 0.34f), glowRgb = Triple(1.0f, 0.72f, 0.18f),
+        uiAccent = MythicGold
+    ),
+    LW3_TUNDRA(
+        shortName = "LW3-Tundra",
+        mythicName = "Cryo Monarch",
+        category = WeaponCategory.SNIPER,
+        subtitle = "High-Velocity Fluted Bolt Sniper",
+        isAutomatic = false,
+        magSize = 6, reserveAmmo = 30, fireIntervalSec = 0.98f, reloadDurationSec = 1.92f,
+        baseDamage = 118, headshotMultiplier = 2.5f, pellets = 1,
+        hipSpreadRad = 0.019f, adsSpreadRad = 0.0003f, adsFovDeg = 22f,
+        recoilPitchDeg = 3.9f, recoilYawDeg = 0.7f, maxRange = 142f,
+        statDamage = 0.95f, statRange = 0.96f, statFireRate = 0.38f, statMobility = 0.64f, statControl = 0.68f,
+        baseRgb = Triple(0.20f, 0.28f, 0.38f), accentRgb = Triple(0.28f, 0.82f, 0.98f),
+        trimRgb = Triple(0.90f, 0.96f, 1.0f), glowRgb = Triple(0.42f, 0.95f, 1.0f),
+        uiAccent = Color(0xFF38BDF8)
+    ),
+    ZRG_20MM(
+        shortName = "ZRG 20mm",
+        mythicName = "Titan Breaker",
+        category = WeaponCategory.SNIPER,
+        subtitle = "20mm Anti-Armor Cannon Sniper",
+        isAutomatic = false,
+        magSize = 4, reserveAmmo = 24, fireIntervalSec = 1.32f, reloadDurationSec = 2.35f,
+        baseDamage = 145, headshotMultiplier = 2.6f, pellets = 1,
+        hipSpreadRad = 0.025f, adsSpreadRad = 0.0003f, adsFovDeg = 20f,
+        recoilPitchDeg = 5.0f, recoilYawDeg = 0.9f, maxRange = 155f,
+        statDamage = 1.00f, statRange = 0.99f, statFireRate = 0.24f, statMobility = 0.42f, statControl = 0.56f,
+        baseRgb = Triple(0.16f, 0.16f, 0.19f), accentRgb = Triple(0.86f, 0.16f, 0.18f),
+        trimRgb = Triple(0.96f, 0.72f, 0.22f), glowRgb = Triple(1.0f, 0.26f, 0.18f),
+        uiAccent = PhantomRed
+    ),
+    ARCTIC_50(
+        shortName = "Arctic .50",
+        mythicName = "Foxfire",
+        category = WeaponCategory.SNIPER,
+        subtitle = "Semi-Automatic .50 Cal Precision Sniper",
+        isAutomatic = false,
+        magSize = 7, reserveAmmo = 35, fireIntervalSec = 0.52f, reloadDurationSec = 2.10f,
+        baseDamage = 96, headshotMultiplier = 2.2f, pellets = 1,
+        hipSpreadRad = 0.024f, adsSpreadRad = 0.0006f, adsFovDeg = 24f,
+        recoilPitchDeg = 3.4f, recoilYawDeg = 0.9f, maxRange = 132f,
+        statDamage = 0.88f, statRange = 0.92f, statFireRate = 0.56f, statMobility = 0.58f, statControl = 0.60f,
+        baseRgb = Triple(0.88f, 0.86f, 0.82f), accentRgb = Triple(0.94f, 0.42f, 0.12f),
+        trimRgb = Triple(0.98f, 0.80f, 0.28f), glowRgb = Triple(1.0f, 0.58f, 0.16f),
+        uiAccent = EmberOrange
+    ),
+
+    // === LIGHT MACHINE GUNS (6) ===
+    HOLGER_26(
+        shortName = "Holger 26",
+        mythicName = "Dark Frontier",
+        category = WeaponCategory.LMG,
+        subtitle = "Double-Drum Tactical Mythic LMG",
+        isAutomatic = true,
+        magSize = 80, reserveAmmo = 240, fireIntervalSec = 0.086f, reloadDurationSec = 2.45f,
+        baseDamage = 33, headshotMultiplier = 1.45f, pellets = 1,
+        hipSpreadRad = 0.036f, adsSpreadRad = 0.0026f, adsFovDeg = 52f,
+        recoilPitchDeg = 0.82f, recoilYawDeg = 0.34f, maxRange = 105f,
+        statDamage = 0.66f, statRange = 0.78f, statFireRate = 0.74f, statMobility = 0.58f, statControl = 0.76f,
+        baseRgb = Triple(0.11f, 0.11f, 0.14f), accentRgb = Triple(0.82f, 0.14f, 0.18f),
+        trimRgb = Triple(0.74f, 0.62f, 0.34f), glowRgb = Triple(1.0f, 0.24f, 0.24f),
+        uiAccent = CrimsonFire
+    ),
+    CHOPPER(
+        shortName = "Chopper",
+        mythicName = "Chainsaw Blaze",
+        category = WeaponCategory.LMG,
+        subtitle = "Heavy Suppressor Hip-Fire Beast LMG",
+        isAutomatic = true,
+        magSize = 100, reserveAmmo = 300, fireIntervalSec = 0.076f, reloadDurationSec = 2.60f,
+        baseDamage = 30, headshotMultiplier = 1.40f, pellets = 1,
+        hipSpreadRad = 0.022f, adsSpreadRad = 0.0032f, adsFovDeg = 58f,
+        recoilPitchDeg = 0.78f, recoilYawDeg = 0.38f, maxRange = 94f,
+        statDamage = 0.62f, statRange = 0.70f, statFireRate = 0.82f, statMobility = 0.52f, statControl = 0.74f,
+        baseRgb = Triple(0.18f, 0.16f, 0.14f), accentRgb = Triple(0.95f, 0.44f, 0.10f),
+        trimRgb = Triple(0.98f, 0.80f, 0.24f), glowRgb = Triple(1.0f, 0.58f, 0.14f),
+        uiAccent = EmberOrange
+    ),
+    RPD(
+        shortName = "RPD",
+        mythicName = "Cooling Orbit",
+        category = WeaponCategory.LMG,
+        subtitle = "Belt-Fed Infinite Cooling Barrel LMG",
+        isAutomatic = true,
+        magSize = 100, reserveAmmo = 300, fireIntervalSec = 0.092f, reloadDurationSec = 2.55f,
+        baseDamage = 34, headshotMultiplier = 1.48f, pellets = 1,
+        hipSpreadRad = 0.038f, adsSpreadRad = 0.0024f, adsFovDeg = 52f,
+        recoilPitchDeg = 0.76f, recoilYawDeg = 0.30f, maxRange = 108f,
+        statDamage = 0.68f, statRange = 0.80f, statFireRate = 0.68f, statMobility = 0.50f, statControl = 0.82f,
+        baseRgb = Triple(0.16f, 0.20f, 0.28f), accentRgb = Triple(0.14f, 0.76f, 0.96f),
+        trimRgb = Triple(0.84f, 0.92f, 0.98f), glowRgb = Triple(0.24f, 0.96f, 1.0f),
+        uiAccent = VanguardBlue
+    ),
+    MG42(
+        shortName = "MG42",
+        mythicName = "The Campaign",
+        category = WeaponCategory.LMG,
+        subtitle = "Ultra-High RPM Mythic Buzzsaw LMG",
+        isAutomatic = true,
+        magSize = 125, reserveAmmo = 375, fireIntervalSec = 0.056f, reloadDurationSec = 2.75f,
+        baseDamage = 25, headshotMultiplier = 1.42f, pellets = 1,
+        hipSpreadRad = 0.035f, adsSpreadRad = 0.0026f, adsFovDeg = 53f,
+        recoilPitchDeg = 0.58f, recoilYawDeg = 0.28f, maxRange = 98f,
+        statDamage = 0.56f, statRange = 0.74f, statFireRate = 0.98f, statMobility = 0.48f, statControl = 0.78f,
+        baseRgb = Triple(0.22f, 0.16f, 0.12f), accentRgb = Triple(0.86f, 0.16f, 0.16f),
+        trimRgb = Triple(0.94f, 0.74f, 0.30f), glowRgb = Triple(1.0f, 0.40f, 0.18f),
+        uiAccent = MythicGold
+    ),
+    PKM(
+        shortName = "PKM",
+        mythicName = "Borne Titan",
+        category = WeaponCategory.LMG,
+        subtitle = "Heavy Armor-Piercing Belt LMG",
+        isAutomatic = true,
+        magSize = 100, reserveAmmo = 300, fireIntervalSec = 0.104f, reloadDurationSec = 2.70f,
+        baseDamage = 40, headshotMultiplier = 1.55f, pellets = 1,
+        hipSpreadRad = 0.042f, adsSpreadRad = 0.0022f, adsFovDeg = 50f,
+        recoilPitchDeg = 1.02f, recoilYawDeg = 0.35f, maxRange = 112f,
+        statDamage = 0.80f, statRange = 0.84f, statFireRate = 0.60f, statMobility = 0.44f, statControl = 0.72f,
+        baseRgb = Triple(0.18f, 0.16f, 0.14f), accentRgb = Triple(0.94f, 0.74f, 0.22f),
+        trimRgb = Triple(0.98f, 0.88f, 0.44f), glowRgb = Triple(1.0f, 0.78f, 0.22f),
+        uiAccent = MythicGold
+    ),
+    UL736(
+        shortName = "UL736",
+        mythicName = "Depth Charge",
+        category = WeaponCategory.LMG,
+        subtitle = "Laser-Accurate Precision Squad LMG",
+        isAutomatic = true,
+        magSize = 60, reserveAmmo = 180, fireIntervalSec = 0.094f, reloadDurationSec = 2.25f,
+        baseDamage = 35, headshotMultiplier = 1.50f, pellets = 1,
+        hipSpreadRad = 0.032f, adsSpreadRad = 0.0018f, adsFovDeg = 50f,
+        recoilPitchDeg = 0.72f, recoilYawDeg = 0.24f, maxRange = 108f,
+        statDamage = 0.70f, statRange = 0.82f, statFireRate = 0.66f, statMobility = 0.60f, statControl = 0.86f,
+        baseRgb = Triple(0.10f, 0.18f, 0.24f), accentRgb = Triple(0.14f, 0.80f, 0.74f),
+        trimRgb = Triple(0.76f, 0.94f, 0.96f), glowRgb = Triple(0.24f, 0.96f, 0.86f),
+        uiAccent = Color(0xFF2DD4BF)
+    ),
+
+    // === MARKSMAN RIFLES (6) ===
+    KILO_BOLT(
+        shortName = "Kilo Bolt",
+        mythicName = "Railgun Vanguard",
+        category = WeaponCategory.MARKSMAN,
+        subtitle = "Agile Iron-Sight Bolt Marksman Rifle",
+        isAutomatic = false,
+        magSize = 5, reserveAmmo = 35, fireIntervalSec = 0.82f, reloadDurationSec = 1.70f,
+        baseDamage = 98, headshotMultiplier = 2.2f, pellets = 1,
+        hipSpreadRad = 0.022f, adsSpreadRad = 0.0006f, adsFovDeg = 42f,
+        recoilPitchDeg = 3.2f, recoilYawDeg = 0.6f, maxRange = 124f,
+        statDamage = 0.90f, statRange = 0.88f, statFireRate = 0.44f, statMobility = 0.76f, statControl = 0.72f,
+        baseRgb = Triple(0.16f, 0.20f, 0.26f), accentRgb = Triple(0.12f, 0.72f, 0.98f),
+        trimRgb = Triple(0.88f, 0.94f, 1.0f), glowRgb = Triple(0.28f, 0.94f, 1.0f),
+        uiAccent = VanguardBlue
+    ),
+    SKS(
+        shortName = "SKS",
+        mythicName = "Luminary",
+        category = WeaponCategory.MARKSMAN,
+        subtitle = "High-Damage Semi-Auto Precision Carbine",
+        isAutomatic = false,
+        magSize = 20, reserveAmmo = 100, fireIntervalSec = 0.19f, reloadDurationSec = 1.75f,
+        baseDamage = 58, headshotMultiplier = 2.0f, pellets = 1,
+        hipSpreadRad = 0.026f, adsSpreadRad = 0.0008f, adsFovDeg = 44f,
+        recoilPitchDeg = 1.65f, recoilYawDeg = 0.45f, maxRange = 118f,
+        statDamage = 0.82f, statRange = 0.86f, statFireRate = 0.64f, statMobility = 0.74f, statControl = 0.78f,
+        baseRgb = Triple(0.84f, 0.82f, 0.88f), accentRgb = Triple(0.62f, 0.24f, 0.94f),
+        trimRgb = Triple(0.96f, 0.80f, 0.30f), glowRgb = Triple(0.76f, 0.38f, 1.0f),
+        uiAccent = Color(0xFFA855F7)
+    ),
+    SPR_208(
+        shortName = "SP-R 208",
+        mythicName = "Counter Spy",
+        category = WeaponCategory.MARKSMAN,
+        subtitle = "Rapid Quickscope Tactical Marksman",
+        isAutomatic = false,
+        magSize = 5, reserveAmmo = 35, fireIntervalSec = 0.84f, reloadDurationSec = 1.68f,
+        baseDamage = 104, headshotMultiplier = 2.3f, pellets = 1,
+        hipSpreadRad = 0.020f, adsSpreadRad = 0.0005f, adsFovDeg = 40f,
+        recoilPitchDeg = 3.1f, recoilYawDeg = 0.55f, maxRange = 128f,
+        statDamage = 0.92f, statRange = 0.90f, statFireRate = 0.46f, statMobility = 0.78f, statControl = 0.76f,
+        baseRgb = Triple(0.20f, 0.26f, 0.22f), accentRgb = Triple(0.18f, 0.84f, 0.48f),
+        trimRgb = Triple(0.84f, 0.90f, 0.84f), glowRgb = Triple(0.28f, 1.0f, 0.60f),
+        uiAccent = TacticalGreen
+    ),
+    MK2(
+        shortName = "MK2",
+        mythicName = "Solar Helix",
+        category = WeaponCategory.MARKSMAN,
+        subtitle = "Fast Lever-Action Precision Rifle",
+        isAutomatic = false,
+        magSize = 6, reserveAmmo = 42, fireIntervalSec = 0.72f, reloadDurationSec = 1.65f,
+        baseDamage = 94, headshotMultiplier = 2.2f, pellets = 1,
+        hipSpreadRad = 0.019f, adsSpreadRad = 0.0006f, adsFovDeg = 44f,
+        recoilPitchDeg = 2.7f, recoilYawDeg = 0.5f, maxRange = 118f,
+        statDamage = 0.88f, statRange = 0.84f, statFireRate = 0.52f, statMobility = 0.82f, statControl = 0.78f,
+        baseRgb = Triple(0.24f, 0.14f, 0.14f), accentRgb = Triple(0.92f, 0.18f, 0.20f),
+        trimRgb = Triple(0.98f, 0.80f, 0.26f), glowRgb = Triple(1.0f, 0.46f, 0.14f),
+        uiAccent = CrimsonFire
+    ),
+    TYPE_63(
+        shortName = "Type 63",
+        mythicName = "Jade Dragon",
+        category = WeaponCategory.MARKSMAN,
+        subtitle = "High-Speed Semi-Auto Tactical Marksman",
+        isAutomatic = false,
+        magSize = 20, reserveAmmo = 100, fireIntervalSec = 0.18f, reloadDurationSec = 1.72f,
+        baseDamage = 55, headshotMultiplier = 2.0f, pellets = 1,
+        hipSpreadRad = 0.024f, adsSpreadRad = 0.0008f, adsFovDeg = 44f,
+        recoilPitchDeg = 1.50f, recoilYawDeg = 0.38f, maxRange = 116f,
+        statDamage = 0.80f, statRange = 0.84f, statFireRate = 0.68f, statMobility = 0.76f, statControl = 0.82f,
+        baseRgb = Triple(0.09f, 0.22f, 0.18f), accentRgb = Triple(0.16f, 0.88f, 0.56f),
+        trimRgb = Triple(0.94f, 0.78f, 0.24f), glowRgb = Triple(0.28f, 1.0f, 0.72f),
+        uiAccent = TacticalGreen
+    ),
+    M1_GARAND(
+        shortName = "M1 Garand",
+        mythicName = "Eternal Valor",
+        category = WeaponCategory.MARKSMAN,
+        subtitle = "Iconic Semi-Auto Heavy Marksman Rifle",
+        isAutomatic = false,
+        magSize = 8, reserveAmmo = 64, fireIntervalSec = 0.22f, reloadDurationSec = 1.55f,
+        baseDamage = 66, headshotMultiplier = 2.1f, pellets = 1,
+        hipSpreadRad = 0.025f, adsSpreadRad = 0.0007f, adsFovDeg = 42f,
+        recoilPitchDeg = 1.85f, recoilYawDeg = 0.42f, maxRange = 122f,
+        statDamage = 0.85f, statRange = 0.88f, statFireRate = 0.60f, statMobility = 0.74f, statControl = 0.76f,
+        baseRgb = Triple(0.38f, 0.24f, 0.14f), accentRgb = Triple(0.94f, 0.76f, 0.22f),
+        trimRgb = Triple(0.98f, 0.88f, 0.44f), glowRgb = Triple(1.0f, 0.72f, 0.20f),
+        uiAccent = MythicGold
+    );
+
+    val displayName: String get() = "$shortName $mythicName"
+    val code: String get() = category.shortCode
+
+    companion object {
+        val SNIPER: WeaponType get() = DL_Q33
+        val SHOTGUN: WeaponType get() = KRM_262
+
+        fun byCategory(category: WeaponCategory): List<WeaponType> =
+            entries.filter { it.category == category }
+    }
 }
 
 enum class WeaponSkin(
@@ -90,7 +544,7 @@ enum class WeaponSkin(
     val uiAccent: Color
 ) {
     SNIPER_LOTUS_FLAMES(
-        weapon = WeaponType.SNIPER,
+        weapon = WeaponType.DL_Q33,
         skinName = "Lotus Flames",
         subtitle = "Mythic Pearl, Crimson & Gold",
         baseRgb = Triple(0.84f, 0.80f, 0.82f),
@@ -100,7 +554,7 @@ enum class WeaponSkin(
         uiAccent = CrimsonFire
     ),
     SNIPER_ABYSSAL_FROST(
-        weapon = WeaponType.SNIPER,
+        weapon = WeaponType.DL_Q33,
         skinName = "Abyssal Frost",
         subtitle = "Cryo Titanium & Cyan",
         baseRgb = Triple(0.14f, 0.19f, 0.26f),
@@ -110,7 +564,7 @@ enum class WeaponSkin(
         uiAccent = VanguardBlue
     ),
     SNIPER_PHANTOM_GOLD(
-        weapon = WeaponType.SNIPER,
+        weapon = WeaponType.DL_Q33,
         skinName = "Royal Obsidian",
         subtitle = "24K Gold & Carbon",
         baseRgb = Triple(0.10f, 0.10f, 0.12f),
@@ -120,7 +574,7 @@ enum class WeaponSkin(
         uiAccent = MythicGold
     ),
     SHOTGUN_GLORIOUS_BLAZE(
-        weapon = WeaponType.SHOTGUN,
+        weapon = WeaponType.KRM_262,
         skinName = "Glorious Blaze",
         subtitle = "Mecha Olive, Slate & Blaze",
         baseRgb = Triple(0.36f, 0.40f, 0.29f),
@@ -130,7 +584,7 @@ enum class WeaponSkin(
         uiAccent = EmberOrange
     ),
     SHOTGUN_CRIMSON_DEVIL(
-        weapon = WeaponType.SHOTGUN,
+        weapon = WeaponType.KRM_262,
         skinName = "Crimson Devil",
         subtitle = "Mythic Red & Gold",
         baseRgb = Triple(0.12f, 0.13f, 0.16f),
@@ -140,7 +594,7 @@ enum class WeaponSkin(
         uiAccent = CrimsonFire
     ),
     SHOTGUN_HELLFIRE_GOLD(
-        weapon = WeaponType.SHOTGUN,
+        weapon = WeaponType.KRM_262,
         skinName = "Hellfire Gold",
         subtitle = "Molten Gold & Ember",
         baseRgb = Triple(0.24f, 0.18f, 0.10f),
@@ -150,7 +604,7 @@ enum class WeaponSkin(
         uiAccent = MythicGold
     ),
     SHOTGUN_TOXIC_VENOM(
-        weapon = WeaponType.SHOTGUN,
+        weapon = WeaponType.KRM_262,
         skinName = "Toxic Venom",
         subtitle = "Biohazard Neon Core",
         baseRgb = Triple(0.10f, 0.13f, 0.12f),
@@ -163,9 +617,22 @@ enum class WeaponSkin(
     companion object {
         fun forWeapon(weapon: WeaponType): List<WeaponSkin> = entries.filter { it.weapon == weapon }
         fun defaultFor(weapon: WeaponType): WeaponSkin =
-            if (weapon == WeaponType.SNIPER) SNIPER_LOTUS_FLAMES else SHOTGUN_GLORIOUS_BLAZE
+            if (weapon == WeaponType.KRM_262 || weapon.category == WeaponCategory.SHOTGUN) SHOTGUN_GLORIOUS_BLAZE
+            else SNIPER_LOTUS_FLAMES
     }
 }
+
+data class ResolvedWeaponAppearance(
+    val weapon: WeaponType,
+    val tier: WeaponFinishTier,
+    val skinName: String,
+    val baseRgb: Triple<Float, Float, Float>,
+    val accentRgb: Triple<Float, Float, Float>,
+    val trimRgb: Triple<Float, Float, Float>,
+    val glowRgb: Triple<Float, Float, Float>,
+    val uiAccent: Color,
+    val hasMythicCore: Boolean
+)
 
 enum class BotDifficulty(
     val label: String,
@@ -331,81 +798,134 @@ enum class GameMapId(
 enum class OperatorSkin(
     val opName: String,
     val title: String,
+    val roleTag: String,
     val armorRgb: Triple<Float, Float, Float>,
     val accentRgb: Triple<Float, Float, Float>,
     val glowRgb: Triple<Float, Float, Float>,
-    val helmetStyle: Int, // 0=Tactical/NVG, 1=Valkyrie Winged Visor, 2=Crown/Horns, 3=Cyber Fin
+    val helmetStyle: Int, // 0=Tactical/NVG, 1=Valkyrie Winged Visor, 2=Crown/Horns, 3=Cyber Fin, 4=Hooded Cape
+    val portraitKind: Int, // 0=Ghost, 1=Siren, 2=Lazarus, 3=Spectre
     val uiAccent: Color
 ) {
     GHOST_ETERNAL(
-        opName = "GHOST",
-        title = "Eternal Flame",
-        armorRgb = Triple(0.11f, 0.14f, 0.22f),
-        accentRgb = Triple(0.12f, 0.64f, 0.96f),
-        glowRgb = Triple(0.24f, 0.88f, 1.0f),
-        helmetStyle = 0,
-        uiAccent = VanguardBlue
+        opName = "GHOST", title = "Mythic: Eternal Siege", roleTag = "TASK FORCE 141",
+        armorRgb = Triple(0.11f, 0.14f, 0.22f), accentRgb = Triple(0.12f, 0.64f, 0.96f),
+        glowRgb = Triple(0.24f, 0.88f, 1.0f), helmetStyle = 0, portraitKind = 0, uiAccent = VanguardBlue
     ),
     SIREN_VALKYRIE(
-        opName = "SIREN",
-        title = "Crimson Valkyrie",
-        armorRgb = Triple(0.64f, 0.09f, 0.13f),
-        accentRgb = Triple(0.90f, 0.78f, 0.58f),
-        glowRgb = Triple(1.0f, 0.22f, 0.30f),
-        helmetStyle = 1,
-        uiAccent = CrimsonFire
-    ),
-    LAZARUS_INFERNO(
-        opName = "LAZARUS",
-        title = "Mythic Inferno",
-        armorRgb = Triple(0.14f, 0.09f, 0.10f),
-        accentRgb = Triple(0.88f, 0.22f, 0.10f),
-        glowRgb = Triple(1.0f, 0.44f, 0.12f),
-        helmetStyle = 2,
-        uiAccent = EmberOrange
-    ),
-    SPECTRE_CYBER(
-        opName = "SPECTRE",
-        title = "Cyber Violet",
-        armorRgb = Triple(0.16f, 0.12f, 0.24f),
-        accentRgb = Triple(0.62f, 0.26f, 0.95f),
-        glowRgb = Triple(0.76f, 0.38f, 1.0f),
-        helmetStyle = 3,
-        uiAccent = Color(0xFFA855F7)
+        opName = "SIREN", title = "Mythic: Siren Song", roleTag = "VALKYRIE UNIT",
+        armorRgb = Triple(0.64f, 0.09f, 0.13f), accentRgb = Triple(0.90f, 0.78f, 0.58f),
+        glowRgb = Triple(1.0f, 0.22f, 0.30f), helmetStyle = 1, portraitKind = 1, uiAccent = CrimsonFire
     ),
     TEMPLAR_KNIGHT(
-        opName = "TEMPLAR",
-        title = "Shadow Knight",
-        armorRgb = Triple(0.09f, 0.09f, 0.11f),
-        accentRgb = Triple(0.94f, 0.76f, 0.24f),
-        glowRgb = Triple(1.0f, 0.82f, 0.30f),
-        helmetStyle = 2,
-        uiAccent = MythicGold
+        opName = "TEMPLAR", title = "Mythic: Couteau's Oath", roleTag = "SHADOW KNIGHT",
+        armorRgb = Triple(0.09f, 0.09f, 0.11f), accentRgb = Triple(0.94f, 0.76f, 0.24f),
+        glowRgb = Triple(1.0f, 0.82f, 0.30f), helmetStyle = 2, portraitKind = 2, uiAccent = MythicGold
+    ),
+    SPECTRE_CYBER(
+        opName = "SPECTRE", title = "Mythic: T-3 Cyber", roleTag = "CYBER ASSASSIN",
+        armorRgb = Triple(0.16f, 0.12f, 0.24f), accentRgb = Triple(0.62f, 0.26f, 0.95f),
+        glowRgb = Triple(0.76f, 0.38f, 1.0f), helmetStyle = 3, portraitKind = 3, uiAccent = Color(0xFFA855F7)
+    ),
+    LAZARUS_INFERNO(
+        opName = "LAZARUS", title = "Mythic: Inferno Reborn", roleTag = "PYRO COMMAND",
+        armorRgb = Triple(0.14f, 0.09f, 0.10f), accentRgb = Triple(0.88f, 0.22f, 0.10f),
+        glowRgb = Triple(1.0f, 0.44f, 0.12f), helmetStyle = 2, portraitKind = 2, uiAccent = EmberOrange
     ),
     RONIN_JADE(
-        opName = "RONIN",
-        title = "Jade Phantom",
-        armorRgb = Triple(0.08f, 0.22f, 0.18f),
-        accentRgb = Triple(0.18f, 0.84f, 0.56f),
-        glowRgb = Triple(0.24f, 0.98f, 0.74f),
-        helmetStyle = 2,
-        uiAccent = TacticalGreen
+        opName = "RONIN", title = "Mythic: Jade Phantom", roleTag = "ONMYOJI GUARD",
+        armorRgb = Triple(0.08f, 0.22f, 0.18f), accentRgb = Triple(0.18f, 0.84f, 0.56f),
+        glowRgb = Triple(0.24f, 0.98f, 0.74f), helmetStyle = 2, portraitKind = 3, uiAccent = TacticalGreen
     ),
     SPEC_OPS_VANGUARD(
-        opName = "SPEC OPS-1",
-        title = "Urban Vanguard",
-        armorRgb = Triple(0.24f, 0.25f, 0.22f),
-        accentRgb = Triple(0.38f, 0.42f, 0.36f),
-        glowRgb = Triple(0.22f, 0.86f, 0.96f),
-        helmetStyle = 0,
-        uiAccent = Color(0xFF94A3B8)
+        opName = "SPEC OPS 1", title = "Mythic: Vanguard Zero", roleTag = "MERCENARY CORPS",
+        armorRgb = Triple(0.24f, 0.25f, 0.22f), accentRgb = Triple(0.38f, 0.42f, 0.36f),
+        glowRgb = Triple(0.22f, 0.86f, 0.96f), helmetStyle = 0, portraitKind = 0, uiAccent = Color(0xFF94A3B8)
+    ),
+    NIKTO_DARK_SIDE(
+        opName = "NIKTO", title = "Mythic: Dark Side", roleTag = "CHIMERA SPEC-OPS",
+        armorRgb = Triple(0.09f, 0.09f, 0.11f), accentRgb = Triple(0.86f, 0.12f, 0.16f),
+        glowRgb = Triple(1.0f, 0.18f, 0.24f), helmetStyle = 4, portraitKind = 2, uiAccent = CrimsonFire
+    ),
+    MACE_FINAL_GUARD(
+        opName = "MACE", title = "Mythic: Final Guard", roleTag = "JACKALS ELITE",
+        armorRgb = Triple(0.12f, 0.11f, 0.10f), accentRgb = Triple(0.96f, 0.78f, 0.24f),
+        glowRgb = Triple(1.0f, 0.72f, 0.18f), helmetStyle = 2, portraitKind = 2, uiAccent = MythicGold
+    ),
+    SOPHIA_ERRANT(
+        opName = "SOPHIA", title = "Mythic: Errant Knight", roleTag = "FIVE KNIGHTS",
+        armorRgb = Triple(0.24f, 0.10f, 0.14f), accentRgb = Triple(0.92f, 0.28f, 0.44f),
+        glowRgb = Triple(1.0f, 0.36f, 0.56f), helmetStyle = 1, portraitKind = 1, uiAccent = Color(0xFFF43F5E)
+    ),
+    PRICE_BRAVO_SIX(
+        opName = "CAPT. PRICE", title = "Mythic: Bravo Six Eclipse", roleTag = "SAS COMMAND",
+        armorRgb = Triple(0.12f, 0.16f, 0.13f), accentRgb = Triple(0.18f, 0.78f, 0.46f),
+        glowRgb = Triple(0.26f, 1.0f, 0.56f), helmetStyle = 0, portraitKind = 0, uiAccent = TacticalGreen
+    ),
+    SOAP_TAKEDOWN(
+        opName = "SOAP", title = "Mythic: Takedown Alpha", roleTag = "TASK FORCE 141",
+        armorRgb = Triple(0.16f, 0.20f, 0.28f), accentRgb = Triple(0.22f, 0.70f, 0.98f),
+        glowRgb = Triple(0.32f, 0.86f, 1.0f), helmetStyle = 0, portraitKind = 0, uiAccent = VanguardBlue
+    ),
+    GAZ_PRIME(
+        opName = "GAZ", title = "Mythic: Task Force Prime", roleTag = "SAS RECON",
+        armorRgb = Triple(0.16f, 0.16f, 0.18f), accentRgb = Triple(0.90f, 0.72f, 0.24f),
+        glowRgb = Triple(1.0f, 0.82f, 0.32f), helmetStyle = 0, portraitKind = 0, uiAccent = MythicGold
+    ),
+    MARA_AWAKENING(
+        opName = "MARA", title = "Mythic: Valkyrie Dawn", roleTag = "COALITION FORCE",
+        armorRgb = Triple(0.22f, 0.18f, 0.14f), accentRgb = Triple(0.94f, 0.42f, 0.16f),
+        glowRgb = Triple(1.0f, 0.58f, 0.20f), helmetStyle = 1, portraitKind = 1, uiAccent = EmberOrange
+    ),
+    SERAPH_TOMBSTONE(
+        opName = "SERAPH", title = "Mythic: Dragon Sovereign", roleTag = "54 IMMORTALS",
+        armorRgb = Triple(0.20f, 0.08f, 0.10f), accentRgb = Triple(0.92f, 0.18f, 0.24f),
+        glowRgb = Triple(1.0f, 0.68f, 0.18f), helmetStyle = 2, portraitKind = 1, uiAccent = CrimsonFire
+    ),
+    ARTERY_NOCTURNE(
+        opName = "ARTERY", title = "Mythic: Exo Nocturne", roleTag = "ATLAS CORPS",
+        armorRgb = Triple(0.12f, 0.09f, 0.12f), accentRgb = Triple(0.84f, 0.12f, 0.26f),
+        glowRgb = Triple(1.0f, 0.18f, 0.36f), helmetStyle = 1, portraitKind = 1, uiAccent = PhantomRed
+    ),
+    ALIAS_DEEP_DIVER(
+        opName = "ALIAS", title = "Mythic: Cyber Diver", roleTag = "APEX CYBER",
+        armorRgb = Triple(0.12f, 0.22f, 0.28f), accentRgb = Triple(0.14f, 0.88f, 0.94f),
+        glowRgb = Triple(0.26f, 0.98f, 1.0f), helmetStyle = 3, portraitKind = 1, uiAccent = Color(0xFF06B6D4)
+    ),
+    PHANTOM_NULL(
+        opName = "PHANTOM", title = "Mythic: Null Horizon", roleTag = "CLOAKED RECON",
+        armorRgb = Triple(0.15f, 0.15f, 0.17f), accentRgb = Triple(0.96f, 0.48f, 0.14f),
+        glowRgb = Triple(1.0f, 0.56f, 0.16f), helmetStyle = 4, portraitKind = 3, uiAccent = EmberOrange
+    ),
+    REAPER_ASHURA(
+        opName = "REAPER", title = "Mythic: Ashura Mecha", roleTag = "WAR ROBOTICS",
+        armorRgb = Triple(0.22f, 0.24f, 0.28f), accentRgb = Triple(0.92f, 0.22f, 0.18f),
+        glowRgb = Triple(1.0f, 0.44f, 0.18f), helmetStyle = 3, portraitKind = 2, uiAccent = EmberOrange
+    ),
+    GUNZO_JESTER(
+        opName = "GUNZO", title = "Mythic: Devil Jester", roleTag = "CHAOS DIVISION",
+        armorRgb = Triple(0.18f, 0.10f, 0.22f), accentRgb = Triple(0.92f, 0.20f, 0.68f),
+        glowRgb = Triple(0.32f, 1.0f, 0.42f), helmetStyle = 2, portraitKind = 3, uiAccent = Color(0xFFEC4899)
+    ),
+    KRUEGER_ALCHEMIST(
+        opName = "KRUEGER", title = "Mythic: Alchemist", roleTag = "ALLEGIANCE",
+        armorRgb = Triple(0.18f, 0.17f, 0.13f), accentRgb = Triple(0.86f, 0.64f, 0.18f),
+        glowRgb = Triple(1.0f, 0.78f, 0.22f), helmetStyle = 4, portraitKind = 0, uiAccent = MythicGold
+    ),
+    URBAN_TRACKER_NOVA(
+        opName = "URBAN TRACKER", title = "Mythic: Peacetime Nova", roleTag = "STRIKE TEAM",
+        armorRgb = Triple(0.76f, 0.78f, 0.84f), accentRgb = Triple(0.14f, 0.58f, 0.96f),
+        glowRgb = Triple(0.28f, 0.86f, 1.0f), helmetStyle = 1, portraitKind = 1, uiAccent = VanguardBlue
+    ),
+    MANTA_RAY_AQUA(
+        opName = "MANTA RAY", title = "Mythic: Aqua Sovereign", roleTag = "NAVAL SPEC-OPS",
+        armorRgb = Triple(0.10f, 0.20f, 0.34f), accentRgb = Triple(0.20f, 0.74f, 0.96f),
+        glowRgb = Triple(0.98f, 0.80f, 0.28f), helmetStyle = 1, portraitKind = 1, uiAccent = Color(0xFF38BDF8)
+    ),
+    DARK_SHEPHERD_SOUL(
+        opName = "DARK SHEPHERD", title = "Mythic: Soul Harvester", roleTag = "REAPER ORDER",
+        armorRgb = Triple(0.08f, 0.08f, 0.11f), accentRgb = Triple(0.18f, 0.82f, 0.92f),
+        glowRgb = Triple(0.26f, 0.96f, 1.0f), helmetStyle = 4, portraitKind = 2, uiAccent = Color(0xFF22D3EE)
     )
-}
-
-enum class GyroMode(val label: String) {
-    OFF("Off"),
-    ADS_ONLY("ADS Only"),
-    ALWAYS_ON("Always On")
 }
 
 enum class HudButtonId(
@@ -443,9 +963,6 @@ data class GameSettings(
     val lookSensitivity: Float = 1.0f,
     val adsSensitivity: Float = 0.75f,
     val sniperScopeSensitivity: Float = 0.52f,
-    val gyroMode: GyroMode = GyroMode.ADS_ONLY,
-    val gyroSensitivity: Float = 1.15f,
-    val invertGyroY: Boolean = false,
     val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
     val targetFps: Int = 60,
     val fovDegrees: Float = 82f,
@@ -463,6 +980,10 @@ data class GameSettings(
     val hitmarkerSound: Boolean = true,
     val autoSprint: Boolean = true,
     val leftFireEnabled: Boolean = false,
+    val primaryWeapon: WeaponType = WeaponType.M4,
+    val secondaryWeapon: WeaponType = WeaponType.DL_Q33,
+    val weaponFinishTier: WeaponFinishTier = WeaponFinishTier.MYTHIC,
+    val operatorTier: OperatorTier = OperatorTier.MYTHIC,
     val sniperSkin: WeaponSkin = WeaponSkin.SNIPER_LOTUS_FLAMES,
     val shotgunSkin: WeaponSkin = WeaponSkin.SHOTGUN_GLORIOUS_BLAZE,
     val operatorSkin: OperatorSkin = OperatorSkin.GHOST_ETERNAL,
@@ -470,7 +991,70 @@ data class GameSettings(
     val hudLayout: Map<HudButtonId, HudButtonConfig> = defaultHudLayout()
 ) {
     fun skinFor(weapon: WeaponType): WeaponSkin =
-        if (weapon == WeaponType.SNIPER) sniperSkin else shotgunSkin
+        when (weapon) {
+            WeaponType.DL_Q33 -> sniperSkin
+            WeaponType.KRM_262 -> shotgunSkin
+            else -> WeaponSkin.defaultFor(weapon)
+        }
+
+    fun resolveWeaponAppearance(weapon: WeaponType): ResolvedWeaponAppearance {
+        val customSkin = when (weapon) {
+            WeaponType.DL_Q33 -> sniperSkin
+            WeaponType.KRM_262 -> shotgunSkin
+            else -> null
+        }
+        return when (weaponFinishTier) {
+            WeaponFinishTier.MYTHIC -> {
+                if (customSkin != null) {
+                    ResolvedWeaponAppearance(
+                        weapon = weapon,
+                        tier = WeaponFinishTier.MYTHIC,
+                        skinName = customSkin.skinName,
+                        baseRgb = customSkin.baseRgb,
+                        accentRgb = customSkin.accentRgb,
+                        trimRgb = customSkin.trimRgb,
+                        glowRgb = customSkin.glowRgb,
+                        uiAccent = customSkin.uiAccent,
+                        hasMythicCore = true
+                    )
+                } else {
+                    ResolvedWeaponAppearance(
+                        weapon = weapon,
+                        tier = WeaponFinishTier.MYTHIC,
+                        skinName = weapon.mythicName,
+                        baseRgb = weapon.baseRgb,
+                        accentRgb = weapon.accentRgb,
+                        trimRgb = weapon.trimRgb,
+                        glowRgb = weapon.glowRgb,
+                        uiAccent = weapon.uiAccent,
+                        hasMythicCore = true
+                    )
+                }
+            }
+            WeaponFinishTier.GOLD_OBSIDIAN -> ResolvedWeaponAppearance(
+                weapon = weapon,
+                tier = WeaponFinishTier.GOLD_OBSIDIAN,
+                skinName = "Obsidian Gold",
+                baseRgb = Triple(0.11f, 0.11f, 0.13f),
+                accentRgb = Triple(0.94f, 0.74f, 0.18f),
+                trimRgb = Triple(0.98f, 0.86f, 0.36f),
+                glowRgb = Triple(1.0f, 0.80f, 0.22f),
+                uiAccent = MythicGold,
+                hasMythicCore = false
+            )
+            WeaponFinishTier.STANDARD -> ResolvedWeaponAppearance(
+                weapon = weapon,
+                tier = WeaponFinishTier.STANDARD,
+                skinName = "Standard Spec",
+                baseRgb = Triple(0.20f, 0.22f, 0.24f),
+                accentRgb = Triple(0.12f, 0.13f, 0.15f),
+                trimRgb = Triple(0.46f, 0.48f, 0.50f),
+                glowRgb = Triple(0.40f, 0.82f, 0.96f),
+                uiAccent = Color(0xFF94A3B8),
+                hasMythicCore = false
+            )
+        }
+    }
 }
 
 data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
@@ -553,9 +1137,11 @@ data class KillFeedEntry(
 data class HudState(
     val hp: Int = 100,
     val maxHp: Int = 100,
-    val weapon: WeaponType = WeaponType.SNIPER,
-    val ammoInMag: Int = 5,
-    val reserveAmmo: Int = 30,
+    val weapon: WeaponType = WeaponType.M4,
+    val primaryWeapon: WeaponType = WeaponType.M4,
+    val secondaryWeapon: WeaponType = WeaponType.DL_Q33,
+    val ammoInMag: Int = 30,
+    val reserveAmmo: Int = 150,
     val isReloading: Boolean = false,
     val reloadProgress: Float = 0f,
     val isAds: Boolean = false,

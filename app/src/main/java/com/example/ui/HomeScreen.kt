@@ -12,7 +12,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +39,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
@@ -49,7 +48,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -64,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -82,15 +81,15 @@ import com.example.model.CameraPerspective
 import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.OperatorSkin
+import com.example.model.OperatorTier
 import com.example.model.Team
+import com.example.model.WeaponFinishTier
 import com.example.model.WeaponSkin
 import com.example.model.WeaponType
 import com.example.ui.theme.ArmorBorder
-import com.example.ui.theme.ArmorSurface
 import com.example.ui.theme.CrimsonFire
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MythicGold
-import com.example.ui.theme.TacticalGreen
 import com.example.ui.theme.TacticalSlate
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -109,6 +108,9 @@ fun HomeScreen(
     selectedScoreLimit: Int,
     settings: GameSettings,
     onSelectWeapon: (WeaponType) -> Unit,
+    onSelectSecondaryWeapon: (WeaponType) -> Unit,
+    onSelectFinishTier: (WeaponFinishTier) -> Unit,
+    onSelectOperatorTier: (OperatorTier) -> Unit,
     onSelectSkin: (WeaponSkin) -> Unit,
     onSelectOperator: (OperatorSkin) -> Unit,
     onSelectMap: (GameMapId) -> Unit,
@@ -123,16 +125,15 @@ fun HomeScreen(
 ) {
     val activeOperator = settings.operatorSkin
     val activeMap = settings.selectedMap
-    val activeSkin = settings.skinFor(selectedWeapon)
-    val weaponSkins = remember(selectedWeapon) { WeaponSkin.forWeapon(selectedWeapon) }
-    val activeWeaponImg = if (selectedWeapon == WeaponType.SNIPER) {
-        R.drawable.weapon_sniper_lotus
-    } else {
-        R.drawable.weapon_shotgun_devil
-    }
+    val primaryAppearance = settings.resolveWeaponAppearance(settings.primaryWeapon)
+    val secondaryAppearance = settings.resolveWeaponAppearance(settings.secondaryWeapon)
+    val (heroDrawable, heroTint) = operatorDrawableAndTint(activeOperator)
 
     var showNameDialog by remember { mutableStateOf(false) }
     var draftName by remember(settings.playerName) { mutableStateOf(settings.playerName) }
+    var showGunsmithModal by remember { mutableStateOf(false) }
+    var showOperatorsModal by remember { mutableStateOf(false) }
+    var showMapsModal by remember { mutableStateOf(false) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "lobby_embers")
     val animProgress by infiniteTransition.animateFloat(
@@ -145,7 +146,7 @@ fun HomeScreen(
         label = "ember_cycle"
     )
     val embers = remember {
-        List(18) { idx ->
+        List(16) { idx ->
             LobbyEmber(
                 xFrac = ((idx * 41 + 11) % 100) / 100f,
                 speed = 0.55f + (idx % 5) * 0.2f,
@@ -160,30 +161,57 @@ fun HomeScreen(
             .fillMaxSize()
             .background(VoidObsidian)
     ) {
-        // Full-bleed Warzone Backdrop with smoked glass readability scrim
+        // 1. CODM-style Atmospheric Warzone Backdrop
         Image(
             painter = painterResource(R.drawable.img_lobby_backdrop),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.38f)
+                .alpha(0.55f)
+        )
+
+        // 2. Center Full-Height Hero Operator Stage (only 1 portrait loaded to stay lightweight & crash-free)
+        Image(
+            painter = painterResource(heroDrawable),
+            contentDescription = "${activeOperator.opName} ${activeOperator.title}",
+            contentScale = ContentScale.Crop,
+            colorFilter = heroTint,
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.56f)
+                .align(Alignment.Center)
+                .alpha(0.92f)
+        )
+
+        // Side & vertical edge blending scrims for sharp text readability
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color(0xE007090F),
+                        0.28f to Color(0x5207090F),
+                        0.50f to activeOperator.uiAccent.copy(alpha = 0.10f),
+                        0.74f to Color(0x5A07090F),
+                        1.0f to Color(0xEA07090F)
+                    )
+                )
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color(0xCC090C12),
-                            activeOperator.uiAccent.copy(alpha = 0.14f),
-                            Color(0xEB07090E)
-                        )
+                        0.0f to Color(0xCC06080E),
+                        0.22f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to Color(0xF005070B)
                     )
                 )
         )
 
-        // Subtle atmospheric embers
+        // Subtle animated embers
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -192,7 +220,7 @@ fun HomeScreen(
                 val y = h * (1f - yProg)
                 val drift = sin((yProg * 6.283f + e.phase * 10f).toDouble()).toFloat() * 14f
                 val x = w * e.xFrac + drift
-                val alpha = (sin(yProg * Math.PI).toFloat()).coerceIn(0f, 1f) * 0.45f
+                val alpha = (sin(yProg * Math.PI).toFloat()).coerceIn(0f, 1f) * 0.42f
                 drawCircle(
                     color = activeOperator.uiAccent.copy(alpha = alpha),
                     radius = e.radius * 2.0f,
@@ -206,9 +234,9 @@ fun HomeScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // === TOP BAR: Clean Identity, Custom Name Editor, View Toggle & Settings ===
+            // === TOP BAR (CODM Style: Profile + LV 61 + C/CP on Left | 1P/3P + Settings on Right) ===
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -216,33 +244,9 @@ fun HomeScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.call_of_fire_icon_1795866606194),
-                        contentDescription = "Call of Fire",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.4.dp, MythicGold.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
-                    )
-                    Column {
-                        Text(
-                            text = "CALL OF FIRE",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary,
-                            letterSpacing = 2.0.sp
-                        )
-                        Text(
-                            text = "${activeMap.displayName} • ${settings.targetFps} FPS • GYRO ${settings.gyroMode.label.uppercase()}",
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 9.sp,
-                            color = TextSecondary
-                        )
-                    }
-
-                    // Editable Player Callsign Pill right in Lobby!
+                    // Profile + Editable Callsign Pill
                     Surface(
                         modifier = Modifier
                             .clickable {
@@ -250,29 +254,86 @@ fun HomeScreen(
                                 showNameDialog = true
                             }
                             .testTag("lobby_name_button"),
-                        color = Color(0xB3121822),
-                        border = BorderStroke(1.2.dp, activeOperator.uiAccent.copy(alpha = 0.75f)),
-                        shape = RoundedCornerShape(20.dp)
+                        color = Color(0xBF0E131D),
+                        border = BorderStroke(1.2.dp, MythicGold.copy(alpha = 0.72f)),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = MythicGold, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = settings.playerName,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1
+                            Image(
+                                painter = painterResource(heroDrawable),
+                                contentDescription = settings.playerName,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = heroTint,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .border(1.dp, activeOperator.uiAccent, RoundedCornerShape(5.dp))
                             )
-                            Icon(Icons.Default.Edit, contentDescription = "Edit Callsign", tint = TextSecondary, modifier = Modifier.size(12.dp))
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = settings.playerName,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1
+                                    )
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit Name", tint = MythicGold, modifier = Modifier.size(11.dp))
+                                }
+                                Text(
+                                    text = "CALL OF FIRE • ${settings.targetFps} FPS",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 8.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    // Gold Diamond Level Badge (LV 61)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .rotate(45f)
+                            .background(Color(0xD91A160B), RoundedCornerShape(5.dp))
+                            .border(1.5.dp, MythicGold, RoundedCornerShape(5.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            modifier = Modifier.rotate(-45f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("LV", fontFamily = JetBrainsMonoFamily, fontSize = 6.sp, color = MythicGold)
+                            Text("61", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                        }
+                    }
+
+                    // CODM Currency Pills (C & CP)
+                    Surface(
+                        color = Color(0xB30D121B),
+                        border = BorderStroke(1.dp, ArmorBorder),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("C 74,015", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text("CP 2,400", fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MythicGold)
                         }
                     }
                 }
 
+                // Right Controls: 1P/3P Toggle + Settings
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -282,14 +343,14 @@ fun HomeScreen(
                         modifier = Modifier
                             .clickable { onTogglePerspective() }
                             .testTag("lobby_perspective_button"),
-                        color = if (isTpp) MythicGold.copy(alpha = 0.18f) else VanguardBlue.copy(alpha = 0.18f),
+                        color = if (isTpp) MythicGold.copy(alpha = 0.22f) else VanguardBlue.copy(alpha = 0.20f),
                         border = BorderStroke(1.2.dp, if (isTpp) MythicGold else VanguardBlue),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(Icons.Default.Visibility, contentDescription = null, tint = if (isTpp) MythicGold else VanguardBlue, modifier = Modifier.size(15.dp))
                             Text(
@@ -306,165 +367,84 @@ fun HomeScreen(
                         onClick = onOpenSettings,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xC0121720))
-                            .border(1.dp, ArmorBorder, RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xC810151F))
+                            .border(1.dp, ArmorBorder, RoundedCornerShape(8.dp))
                             .testTag("settings_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = TextPrimary
-                        )
+                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextPrimary)
                     }
                 }
             }
 
-            // === MAIN CLEAN 2-COLUMN LOBBY BODY ===
+            // === 3-ZONE CODM LOBBY BODY (Left Rail | Center Hero Stage | Right Mode Column) ===
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    .weight(1f)
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // LEFT / CENTER: Operator Hero Stage + Compact Weapon Loadout Dock
+                // LEFT VERTICAL CODM RAIL
                 Column(
                     modifier = Modifier
-                        .weight(1.18f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .width(196.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    // Operator Centerpiece Card
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xB80E131B))
-                            .border(1.6.dp, activeOperator.uiAccent.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                    CodmLeftRailCard(
+                        tag = "ARSENAL • 30 GUNS",
+                        title = "GUNSMITH",
+                        subtitle = "${settings.primaryWeapon.shortName} • ${primaryAppearance.skinName}",
+                        accent = primaryAppearance.uiAccent,
+                        onClick = { showGunsmithModal = true },
+                        modifier = Modifier.testTag("gunsmith_button")
+                    )
+
+                    CodmLeftRailCard(
+                        tag = "VAULT • ${OperatorSkin.entries.size} MYTHICS",
+                        title = "OPERATORS",
+                        subtitle = "${activeOperator.opName} • ${activeOperator.title.removePrefix("Mythic: ")}",
+                        accent = activeOperator.uiAccent,
+                        onClick = { showOperatorsModal = true },
+                        modifier = Modifier.testTag("operators_button")
+                    )
+
+                    // Squad Side Selector
+                    Surface(
+                        color = Color(0xBF0D121B),
+                        border = BorderStroke(1.dp, selectedTeam.accent.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        val (opDrawable, opTint) = operatorDrawableAndTint(activeOperator)
-                        Image(
-                            painter = painterResource(opDrawable),
-                            contentDescription = "${activeOperator.opName} ${activeOperator.title}",
-                            contentScale = ContentScale.Crop,
-                            colorFilter = opTint,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color(0xAA070A0F),
-                                            Color(0x18000000),
-                                            Color(0xEE070A0F)
-                                        )
-                                    )
-                                )
-                        )
-
-                        // Top-left Operator Nameplate
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = activeOperator.uiAccent, modifier = Modifier.size(14.dp))
-                                Text(
-                                    text = activeOperator.opName,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = TextPrimary,
-                                    letterSpacing = 1.6.sp
-                                )
-                            }
-                            Text(
-                                text = activeOperator.title.uppercase(),
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = activeOperator.uiAccent
-                            )
-                        }
-
-                        // Top-right Active Squad Badge
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(12.dp),
-                            color = VoidObsidian.copy(alpha = 0.80f),
-                            border = BorderStroke(1.dp, selectedTeam.accent),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Default.Shield, contentDescription = null, tint = selectedTeam.accent, modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = selectedTeam.label,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 10.sp,
-                                    color = selectedTeam.accent,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        // Bottom Operator Selection Carousel (7 Operators)
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(10.dp)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OperatorSkin.entries.forEach { op ->
-                                val selected = op == activeOperator
-                                val (thumbRes, thumbTint) = operatorDrawableAndTint(op)
-                                Surface(
-                                    modifier = Modifier
-                                        .clickable { onSelectOperator(op) }
-                                        .testTag("operator_${op.name.lowercase()}"),
-                                    color = if (selected) op.uiAccent.copy(alpha = 0.28f) else VoidObsidian.copy(alpha = 0.82f),
-                                    border = BorderStroke(if (selected) 1.8.dp else 1.dp, if (selected) op.uiAccent else ArmorBorder),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("SQUAD FACTION", fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, color = TextMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Team.entries.forEach { team ->
+                                    val active = team == selectedTeam
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { onSelectTeam(team) }
+                                            .testTag("team_${team.name.lowercase()}"),
+                                        color = if (active) team.accent.copy(alpha = 0.24f) else VoidObsidian,
+                                        border = BorderStroke(1.dp, if (active) team.accent else ArmorBorder),
+                                        shape = RoundedCornerShape(6.dp)
                                     ) {
-                                        Image(
-                                            painter = painterResource(thumbRes),
-                                            contentDescription = op.opName,
-                                            contentScale = ContentScale.Crop,
-                                            colorFilter = thumbTint,
-                                            modifier = Modifier
-                                                .size(30.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .border(1.dp, op.uiAccent.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
-                                        )
-                                        Column {
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Default.Shield, contentDescription = null, tint = team.accent, modifier = Modifier.size(11.dp))
+                                            Spacer(Modifier.width(3.dp))
                                             Text(
-                                                text = op.opName,
-                                                fontFamily = JetBrainsMonoFamily,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (selected) TextPrimary else TextSecondary
-                                            )
-                                            Text(
-                                                text = op.title,
+                                                text = team.label.take(4),
                                                 fontFamily = JetBrainsMonoFamily,
                                                 fontSize = 8.sp,
-                                                color = if (selected) op.uiAccent else TextMuted
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (active) team.accent else TextSecondary
                                             )
                                         }
                                     }
@@ -473,303 +453,294 @@ fun HomeScreen(
                         }
                     }
 
-                    // Compact Sleek Weapon & Skin Bar (Zero Clutter)
+                    // Bot Difficulty Cycler
                     Surface(
-                        color = Color(0xCC111620),
-                        border = BorderStroke(1.2.dp, activeSkin.uiAccent.copy(alpha = 0.65f)),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val list = BotDifficulty.entries
+                                val next = list[(list.indexOf(selectedDifficulty) + 1) % list.size]
+                                onSelectDifficulty(next)
+                            }
+                            .testTag("difficulty_cycle_button"),
+                        color = Color(0xBF0D121B),
+                        border = BorderStroke(1.dp, selectedDifficulty.accent.copy(alpha = 0.72f)),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Image(
-                                painter = painterResource(activeWeaponImg),
-                                contentDescription = selectedWeapon.displayName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(74.dp)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, activeSkin.uiAccent, RoundedCornerShape(8.dp))
-                            )
-
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    WeaponType.entries.forEach { weapon ->
-                                        val active = weapon == selectedWeapon
-                                        Surface(
-                                            modifier = Modifier
-                                                .clickable { onSelectWeapon(weapon) }
-                                                .testTag("weapon_card_${weapon.name.lowercase()}"),
-                                            color = if (active) activeSkin.uiAccent.copy(alpha = 0.25f) else VoidObsidian,
-                                            border = BorderStroke(1.dp, if (active) activeSkin.uiAccent else ArmorBorder),
-                                            shape = RoundedCornerShape(7.dp)
-                                        ) {
-                                            Text(
-                                                text = if (weapon == WeaponType.SNIPER) "DL-Q33 SNIPER" else "KRM-262 SHOTGUN",
-                                                fontFamily = JetBrainsMonoFamily,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (active) TextPrimary else TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    weaponSkins.forEach { skin ->
-                                        val sel = skin == activeSkin
-                                        Surface(
-                                            modifier = Modifier
-                                                .clickable { onSelectSkin(skin) }
-                                                .testTag("skin_${skin.name.lowercase()}"),
-                                            color = if (sel) skin.uiAccent.copy(alpha = 0.24f) else VoidObsidian,
-                                            border = BorderStroke(1.dp, if (sel) skin.uiAccent else ArmorBorder),
-                                            shape = RoundedCornerShape(7.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(skin.uiAccent)
-                                                )
-                                                Text(
-                                                    text = skin.skinName.uppercase(),
-                                                    fontFamily = JetBrainsMonoFamily,
-                                                    fontSize = 8.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (sel) TextPrimary else TextSecondary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                            Column {
+                                Text("BOT AI DIFFICULTY", fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, color = TextMuted)
+                                Text(selectedDifficulty.label.uppercase(), style = MaterialTheme.typography.labelLarge, color = selectedDifficulty.accent)
                             }
+                            Text(
+                                text = "${(selectedDifficulty.reactionDelaySec * 1000).toInt()}ms",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 9.sp,
+                                color = TextSecondary
+                            )
                         }
                     }
                 }
 
-                // RIGHT PANEL: 5 Realistic Maps + Team/Bot Controls + Deploy
-                Column(
+                // CENTER HERO STAGE (Mythic Operator Title + Equipped Dual Gun Preview Dock)
+                Box(
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(1f)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 10.dp)
                 ) {
-                    // Map Header + Target Kills
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Bottom-Center Operator Nameplate + Dual Weapon Glass Dock
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = activeMap.accent, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "SELECT MAP (5 ARENAS)",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSecondary
-                            )
-                        }
-
                         Surface(
-                            modifier = Modifier
-                                .clickable {
-                                    val next = when (selectedScoreLimit) {
-                                        30 -> 40
-                                        40 -> 50
-                                        else -> 30
-                                    }
-                                    onSelectScoreLimit(next)
-                                }
-                                .testTag("score_limit_button"),
-                            color = ArmorSurface,
-                            border = BorderStroke(1.dp, MythicGold.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(8.dp)
+                            color = Color(0xB8090D14),
+                            border = BorderStroke(1.2.dp, activeOperator.uiAccent.copy(alpha = 0.80f)),
+                            shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text(
-                                text = "GOAL: $selectedScoreLimit KILLS",
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MythicGold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-
-                    // 5 Playable Realistic Map Cards Strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GameMapId.entries.forEach { map ->
-                            val selected = map == activeMap
-                            Surface(
-                                modifier = Modifier
-                                    .width(142.dp)
-                                    .clickable { onSelectMap(map) }
-                                    .testTag("map_card_${map.name.lowercase()}"),
-                                color = if (selected) map.accent.copy(alpha = 0.20f) else TacticalSlate.copy(alpha = 0.90f),
-                                border = BorderStroke(if (selected) 1.8.dp else 1.dp, if (selected) map.accent else ArmorBorder),
-                                shape = RoundedCornerShape(10.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = activeOperator.uiAccent, modifier = Modifier.size(14.dp))
+                                Column {
                                     Text(
-                                        text = map.modeTag,
+                                        text = "${activeOperator.opName} • ${activeOperator.title.uppercase()}",
                                         fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 8.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = map.accent
-                                    )
-                                    Text(
-                                        text = map.displayName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) TextPrimary else TextSecondary,
+                                        color = TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = map.subtitle,
+                                        text = "${activeOperator.roleTag} • ${settings.operatorTier.label}",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontSize = 8.sp,
-                                        color = TextMuted,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = activeOperator.uiAccent
                                     )
                                 }
                             }
                         }
-                    }
 
-                    // Team Selection
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Team.entries.forEach { team ->
-                            val active = team == selectedTeam
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onSelectTeam(team) }
-                                    .testTag("team_${team.name.lowercase()}"),
-                                color = if (active) team.accent.copy(alpha = 0.22f) else TacticalSlate.copy(alpha = 0.88f),
-                                border = BorderStroke(if (active) 1.6.dp else 1.dp, if (active) team.accent else ArmorBorder),
-                                shape = RoundedCornerShape(10.dp)
+                        // Dual Equipped Gun Preview Card (taps straight into 30-gun Gunsmith)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth(0.92f)
+                                .clickable { showGunsmithModal = true }
+                                .testTag("hero_loadout_preview"),
+                            color = Color(0xCC0C1119),
+                            border = BorderStroke(1.2.dp, primaryAppearance.uiAccent.copy(alpha = 0.72f)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(Icons.Default.Shield, contentDescription = team.label, tint = team.accent, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(team.label, style = MaterialTheme.typography.labelLarge, color = if (active) team.accent else TextSecondary)
-                                }
-                            }
-                        }
-                    }
-
-                    // Bot Difficulty Strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        BotDifficulty.entries.forEach { diff ->
-                            val active = diff == selectedDifficulty
-                            Surface(
-                                modifier = Modifier
-                                    .clickable { onSelectDifficulty(diff) }
-                                    .testTag("difficulty_${diff.name.lowercase()}"),
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (active) diff.accent.copy(alpha = 0.22f) else TacticalSlate.copy(alpha = 0.88f),
-                                border = BorderStroke(if (active) 1.6.dp else 1.dp, if (active) diff.accent else ArmorBorder)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
+                                WeaponSilhouetteCanvas(
+                                    appearance = primaryAppearance,
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0xFF070A10))
+                                        .padding(3.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = diff.label.uppercase(),
+                                        text = "${settings.primaryWeapon.shortName.uppercase()} — ${primaryAppearance.skinName.uppercase()}",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (active) diff.accent else TextPrimary
+                                        color = primaryAppearance.uiAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${(diff.reactionDelaySec * 1000).toInt()}ms",
+                                        text = "2ND: ${settings.secondaryWeapon.shortName.uppercase()} (${secondaryAppearance.skinName})",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontSize = 8.sp,
-                                        color = TextSecondary
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Text(
+                                    text = "EDIT",
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MythicGold
+                                )
                             }
                         }
                     }
+                }
 
-                    Spacer(Modifier.weight(1f, fill = false))
-
-                    // Primary Deploy 5v5 CTA
-                    Button(
-                        onClick = onDeployOffline,
+                // RIGHT CODM MODE COLUMN (Matching CODM screenshot right stack)
+                Column(
+                    modifier = Modifier
+                        .width(218.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    // Gold/Amber Highlighted MULTIPLAYER PLAY 5V5 Banner
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .clickable { onDeployOffline() }
                             .testTag("deploy_offline_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonFire, contentColor = TextPrimary),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp)
+                        color = Color(0xE01A1509),
+                        border = BorderStroke(2.dp, MythicGold),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("DEPLOY 5V5 • ${activeMap.displayName}", style = MaterialTheme.typography.labelLarge)
+                        Column(
+                            modifier = Modifier
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(CrimsonFire.copy(alpha = 0.42f), MythicGold.copy(alpha = 0.22f))
+                                    )
+                                )
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("MULTIPLAYER", style = MaterialTheme.typography.titleMedium, color = MythicGold, letterSpacing = 1.4.sp)
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play 5v5", tint = MythicGold, modifier = Modifier.size(20.dp))
+                            }
+                            Text(
+                                text = "TAP TO DEPLOY 5V5 • ${activeMap.displayName}",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    OutlinedButton(
+                    // HOTSPOT 5V5 LAN Mode Card
+                    CodmRightModeCard(
+                        title = "HOTSPOT LAN 5V5",
+                        subtitle = "HOST OR JOIN LOCAL SQUAD",
+                        accent = VanguardBlue,
+                        icon = Icons.Default.WifiTethering,
                         onClick = onOpenHotspot,
+                        modifier = Modifier.testTag("hotspot_mp_button")
+                    )
+
+                    // MAP ARENA Selector Card (opens 5-map chooser)
+                    CodmRightModeCard(
+                        title = activeMap.displayName,
+                        subtitle = "${activeMap.modeTag} • 5 MAPS",
+                        accent = activeMap.accent,
+                        icon = Icons.Default.LocationOn,
+                        onClick = { showMapsModal = true },
+                        modifier = Modifier.testTag("maps_button")
+                    )
+
+                    // MATCH GOAL Selector Card
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("hotspot_mp_button"),
-                        border = BorderStroke(1.5.dp, VanguardBlue),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = VanguardBlue.copy(alpha = 0.14f),
-                            contentColor = VanguardBlue
-                        ),
-                        shape = RoundedCornerShape(12.dp)
+                            .clickable {
+                                val next = when (selectedScoreLimit) {
+                                    30 -> 40
+                                    40 -> 50
+                                    else -> 30
+                                }
+                                onSelectScoreLimit(next)
+                            }
+                            .testTag("score_limit_button"),
+                        color = Color(0xBF0E131D),
+                        border = BorderStroke(1.2.dp, ArmorBorder),
+                        shape = RoundedCornerShape(9.dp)
                     ) {
-                        Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("HOTSPOT 5V5 LAN", style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("TEAM DEATHMATCH", fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, color = TextMuted)
+                                Text("GOAL: $selectedScoreLimit KILLS", style = MaterialTheme.typography.labelLarge, color = MythicGold)
+                            }
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = MythicGold, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
+
+            // === BOTTOM CODM QUICK NAV BAR ===
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xCC090C12))
+                    .border(1.dp, ArmorBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LOADOUT: ${selectedWeapon.shortName.uppercase()} + ${settings.secondaryWeapon.shortName.uppercase()}  •  ${activeOperator.opName}",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 9.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BottomNavLabel("GUNSMITH", MythicGold) { showGunsmithModal = true }
+                    BottomNavLabel("OPERATORS", activeOperator.uiAccent) { showOperatorsModal = true }
+                    BottomNavLabel("MAPS", activeMap.accent) { showMapsModal = true }
+                    BottomNavLabel("SETTINGS", TextPrimary) { onOpenSettings() }
+                }
+            }
+        }
+
+        if (showGunsmithModal) {
+            GunsmithModal(
+                settings = settings,
+                onSelectPrimary = onSelectWeapon,
+                onSelectSecondary = onSelectSecondaryWeapon,
+                onSelectFinishTier = onSelectFinishTier,
+                onSelectCustomSkin = onSelectSkin,
+                onDismiss = { showGunsmithModal = false }
+            )
+        }
+
+        if (showOperatorsModal) {
+            OperatorsModal(
+                settings = settings,
+                onSelectOperator = onSelectOperator,
+                onSelectOperatorTier = onSelectOperatorTier,
+                onDismiss = { showOperatorsModal = false }
+            )
+        }
+
+        if (showMapsModal) {
+            MapsModal(
+                selectedMap = activeMap,
+                onSelectMap = onSelectMap,
+                onDismiss = { showMapsModal = false }
+            )
         }
 
         if (showNameDialog) {
@@ -818,12 +789,90 @@ fun HomeScreen(
     }
 }
 
-private fun operatorDrawableAndTint(op: OperatorSkin): Pair<Int, ColorFilter?> = when (op) {
-    OperatorSkin.GHOST_ETERNAL -> R.drawable.img_op_ghost to null
-    OperatorSkin.SIREN_VALKYRIE -> R.drawable.img_op_siren to null
-    OperatorSkin.LAZARUS_INFERNO -> R.drawable.img_op_lazarus to null
-    OperatorSkin.SPECTRE_CYBER -> R.drawable.img_op_spectre to null
-    OperatorSkin.TEMPLAR_KNIGHT -> R.drawable.img_op_lazarus to ColorFilter.tint(MythicGold.copy(alpha = 0.35f), BlendMode.SrcAtop)
-    OperatorSkin.RONIN_JADE -> R.drawable.img_op_lazarus to ColorFilter.tint(TacticalGreen.copy(alpha = 0.38f), BlendMode.SrcAtop)
-    OperatorSkin.SPEC_OPS_VANGUARD -> R.drawable.img_op_ghost to ColorFilter.tint(Color(0x55475569), BlendMode.SrcAtop)
+@Composable
+private fun CodmLeftRailCard(
+    tag: String,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        color = Color(0xBF0D121B),
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.72f)),
+        shape = RoundedCornerShape(9.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(tag, fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary, letterSpacing = 1.1.sp)
+            Text(subtitle, fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun CodmRightModeCard(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        color = Color(0xBF0E131D),
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.75f)),
+        shape = RoundedCornerShape(9.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontFamily = JetBrainsMonoFamily, fontSize = 8.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun BottomNavLabel(text: String, color: Color, onClick: () -> Unit) {
+    Text(
+        text = text,
+        fontFamily = JetBrainsMonoFamily,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    )
+}
+
+private fun operatorDrawableAndTint(op: OperatorSkin): Pair<Int, ColorFilter?> {
+    val baseRes = when (op.portraitKind) {
+        1 -> R.drawable.img_op_siren
+        2 -> R.drawable.img_op_lazarus
+        3 -> R.drawable.img_op_spectre
+        else -> R.drawable.img_op_ghost
+    }
+    val tint = when (op) {
+        OperatorSkin.GHOST_ETERNAL,
+        OperatorSkin.SIREN_VALKYRIE,
+        OperatorSkin.LAZARUS_INFERNO,
+        OperatorSkin.SPECTRE_CYBER -> null
+        else -> ColorFilter.tint(op.uiAccent.copy(alpha = 0.28f), BlendMode.SrcAtop)
+    }
+    return baseRes to tint
 }

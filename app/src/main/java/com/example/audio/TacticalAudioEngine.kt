@@ -4,6 +4,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Process
+import com.example.model.WeaponCategory
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.min
@@ -38,10 +39,16 @@ class TacticalAudioEngine {
 
     private val sniperPcm: ShortArray
     private val shotgunPcm: ShortArray
+    private val arPcm: ShortArray
+    private val lmgPcm: ShortArray
+    private val marksmanPcm: ShortArray
     private val distantSniperPcm: ShortArray
     private val distantShotgunPcm: ShortArray
+    private val distantArPcm: ShortArray
     private val sniperReloadPcm: ShortArray
     private val shotgunReloadPcm: ShortArray
+    private val arReloadPcm: ShortArray
+    private val lmgReloadPcm: ShortArray
     private val hitmarkerPcm: ShortArray
     private val headshotPcm: ShortArray
     private val slidePcm: ShortArray
@@ -58,10 +65,16 @@ class TacticalAudioEngine {
     init {
         sniperPcm = synthesizeSniperShot()
         shotgunPcm = synthesizeShotgunBlast()
+        arPcm = synthesizeArShot()
+        lmgPcm = synthesizeLmgShot()
+        marksmanPcm = synthesizeMarksmanShot()
         distantSniperPcm = synthesizeDistantShot(isSniper = true)
         distantShotgunPcm = synthesizeDistantShot(isSniper = false)
+        distantArPcm = synthesizeDistantShot(isSniper = false)
         sniperReloadPcm = synthesizeSniperReload()
         shotgunReloadPcm = synthesizeShotgunReload()
+        arReloadPcm = synthesizeArReload()
+        lmgReloadPcm = synthesizeLmgReload()
         hitmarkerPcm = synthesizeHitmarker(isHeadshot = false)
         headshotPcm = synthesizeHitmarker(isHeadshot = true)
         slidePcm = synthesizeSlide()
@@ -184,6 +197,39 @@ class TacticalAudioEngine {
         masterVolume = master.coerceIn(0f, 1f)
         sfxVolume = sfx.coerceIn(0f, 1f)
         hitmarkerEnabled = hitmarker
+    }
+
+    fun playWeaponShot(category: WeaponCategory) {
+        when (category) {
+            WeaponCategory.AR -> enqueueVoice(arPcm, 0.96f)
+            WeaponCategory.SHOTGUN -> enqueueVoice(shotgunPcm, 1.20f)
+            WeaponCategory.SNIPER -> enqueueVoice(sniperPcm, 1.22f)
+            WeaponCategory.LMG -> enqueueVoice(lmgPcm, 0.94f)
+            WeaponCategory.MARKSMAN -> enqueueVoice(marksmanPcm, 1.12f)
+        }
+    }
+
+    fun playDistantShot(category: WeaponCategory, distanceGain: Float) {
+        val pcm = when (category) {
+            WeaponCategory.SNIPER, WeaponCategory.MARKSMAN -> distantSniperPcm
+            WeaponCategory.SHOTGUN -> distantShotgunPcm
+            WeaponCategory.AR, WeaponCategory.LMG -> distantArPcm
+        }
+        enqueueVoice(pcm, distanceGain.coerceIn(0.08f, 0.52f))
+    }
+
+    fun playReload(category: WeaponCategory) {
+        val pcm = when (category) {
+            WeaponCategory.SNIPER, WeaponCategory.MARKSMAN -> sniperReloadPcm
+            WeaponCategory.SHOTGUN -> shotgunReloadPcm
+            WeaponCategory.AR -> arReloadPcm
+            WeaponCategory.LMG -> lmgReloadPcm
+        }
+        enqueueVoice(pcm, 0.88f)
+    }
+
+    fun playInspect(category: WeaponCategory) {
+        enqueueVoice(if (category == WeaponCategory.SHOTGUN || category == WeaponCategory.LMG) shotgunInspectPcm else sniperInspectPcm, 0.78f)
     }
 
     fun playSniperShot() = enqueueVoice(sniperPcm, 1.22f)
@@ -483,6 +529,106 @@ class TacticalAudioEngine {
             val t = i.toFloat() / sampleRate
             val s = sin(2.0 * PI * 1650.0 * t).toFloat() * exp(-t * 95f) * 0.55f
             out[i] = (s.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeArShot(): ShortArray {
+        val len = (sampleRate * 0.22f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(801)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val punch = sin(2.0 * PI * (215.0 * exp(-t * 28.0) + 52.0) * t).toFloat() * exp(-t * 22f)
+            val snap = (rng.nextFloat() * 2f - 1f) * exp(-t * 34f)
+            val tail = (rng.nextFloat() * 2f - 1f) * exp(-t * 11f) * 0.36f
+            lp = lp * 0.72f + tail * 0.28f
+            val boltClack = if (t in 0.032f..0.065f) {
+                sin(2.0 * PI * 2100.0 * (t - 0.032f)).toFloat() * exp(-(t - 0.032f) * 90f) * 0.28f
+            } else 0f
+            val s = (punch * 0.85f + snap * 0.76f + lp + boltClack).coerceIn(-1f, 1f)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeLmgShot(): ShortArray {
+        val len = (sampleRate * 0.26f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(802)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val punch = sin(2.0 * PI * (162.0 * exp(-t * 20.0) + 42.0) * t).toFloat() * exp(-t * 16f)
+            val bark = (rng.nextFloat() * 2f - 1f) * exp(-t * 26f)
+            val tail = (rng.nextFloat() * 2f - 1f) * exp(-t * 8.5f) * 0.44f
+            lp = lp * 0.78f + tail * 0.22f
+            val linkClink = if (t in 0.04f..0.08f) {
+                sin(2.0 * PI * 3200.0 * (t - 0.04f)).toFloat() * exp(-(t - 0.04f) * 110f) * 0.22f
+            } else 0f
+            val s = (punch * 0.90f + bark * 0.80f + lp + linkClink).coerceIn(-1f, 1f)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeMarksmanShot(): ShortArray {
+        val len = (sampleRate * 0.44f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(803)
+        var lp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val punch = sin(2.0 * PI * (190.0 * exp(-t * 21.0) + 44.0) * t).toFloat() * exp(-t * 11f)
+            val crack = (rng.nextFloat() * 2f - 1f) * exp(-t * 28f)
+            val echo = (rng.nextFloat() * 2f - 1f) * exp(-t * 5.2f) * 0.34f
+            lp = lp * 0.82f + echo * 0.18f
+            val ping = if (t in 0.05f..0.18f) {
+                sin(2.0 * PI * 2880.0 * (t - 0.05f)).toFloat() * exp(-(t - 0.05f) * 28f) * 0.18f
+            } else 0f
+            val s = (punch * 0.92f + crack * 0.86f + lp + ping).coerceIn(-1f, 1f)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeArReload(): ShortArray {
+        val len = (sampleRate * 0.58f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(804)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val magOut = if (t < 0.07f) (sin(2.0 * PI * 1450.0 * t).toFloat() + (rng.nextFloat() - 0.5f) * 0.5f) * exp(-t * 55f) * 0.72f else 0f
+            val magIn = if (t in 0.24f..0.34f) {
+                val t2 = t - 0.24f
+                (sin(2.0 * PI * 1850.0 * t2).toFloat() + (rng.nextFloat() - 0.5f) * 0.45f) * exp(-t2 * 52f) * 0.86f
+            } else 0f
+            val boltRelease = if (t in 0.44f..0.54f) {
+                val t3 = t - 0.44f
+                sin(2.0 * PI * 2550.0 * t3).toFloat() * exp(-t3 * 65f) * 0.82f
+            } else 0f
+            out[i] = ((magOut + magIn + boltRelease).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeLmgReload(): ShortArray {
+        val len = (sampleRate * 0.74f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(805)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val latch = if (t < 0.08f) sin(2.0 * PI * 1120.0 * t).toFloat() * exp(-t * 48f) * 0.75f else 0f
+            val beltFeed = if (t in 0.25f..0.40f) {
+                val t2 = t - 0.25f
+                ((rng.nextFloat() - 0.5f) * 0.65f + sin(2.0 * PI * 2240.0 * t2).toFloat() * 0.45f) * exp(-t2 * 36f) * 0.78f
+            } else 0f
+            val coverSlam = if (t in 0.54f..0.69f) {
+                val t3 = t - 0.54f
+                (sin(2.0 * PI * 940.0 * t3).toFloat() + (rng.nextFloat() - 0.5f) * 0.5f) * exp(-t3 * 42f) * 0.92f
+            } else 0f
+            out[i] = ((latch + beltFeed + coverSlam).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
         }
         return out
     }
