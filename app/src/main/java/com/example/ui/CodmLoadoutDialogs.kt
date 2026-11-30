@@ -1,10 +1,13 @@
 package com.example.ui
 
+import android.opengl.GLSurfaceView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -29,7 +33,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -48,10 +51,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,13 +69,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.renderer.LobbyPreviewRenderer
 import com.example.model.GameMapId
 import com.example.model.GameSettings
 import com.example.model.OperatorSkin
@@ -100,6 +113,7 @@ fun GunsmithModal(
     onSelectCustomSkin: (WeaponSkin) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf<WeaponCategory?>(null) }
     var inspectedWeapon by remember { mutableStateOf(settings.primaryWeapon) }
     val weapons = remember(selectedCategory) {
@@ -108,6 +122,42 @@ fun GunsmithModal(
     }
     val appearance = settings.resolveWeaponAppearance(inspectedWeapon)
     val customSkins = remember(inspectedWeapon) { WeaponSkin.forWeapon(inspectedWeapon) }
+    var equipFeedbackMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(equipFeedbackMessage) {
+        if (equipFeedbackMessage != null) {
+            delay(1800L)
+            equipFeedbackMessage = null
+        }
+    }
+
+    var inspectYawDeg by remember { mutableFloatStateOf(0f) }
+    var inspectPitchDeg by remember { mutableFloatStateOf(0f) }
+    val weaponRenderer = remember {
+        LobbyPreviewRenderer(LobbyPreviewRenderer.PreviewMode.WEAPON_ONLY)
+    }
+    val weaponGlView = remember {
+        GLSurfaceView(context).apply {
+            setEGLContextClientVersion(3)
+            setRenderer(weaponRenderer)
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+    }
+    DisposableEffect(Unit) {
+        weaponGlView.onResume()
+        onDispose {
+            weaponGlView.onPause()
+        }
+    }
+
+    fun triggerEquipPrimary(w: WeaponType) {
+        onSelectPrimary(w)
+        equipFeedbackMessage = "EQUIPPED ${w.shortName.uppercase()} TO PRIMARY"
+    }
+
+    fun triggerEquipSecondary(w: WeaponType) {
+        onSelectSecondary(w)
+        equipFeedbackMessage = "EQUIPPED ${w.shortName.uppercase()} TO SECONDARY"
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -118,7 +168,7 @@ fun GunsmithModal(
                 .fillMaxSize()
                 .background(Color(0xE606080D))
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(12.dp)
+                .padding(8.dp)
         ) {
             Card(
                 modifier = Modifier.fillMaxSize(),
@@ -126,20 +176,40 @@ fun GunsmithModal(
                 border = BorderStroke(1.5.dp, appearance.uiAccent.copy(alpha = 0.78f)),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // Header + Finish Tier Selector
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "GUNSMITH ARSENAL • 30 MYTHIC WEAPONS",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MythicGold,
-                                letterSpacing = 1.4.sp
-                            )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "GUNSMITH ARSENAL • ${WeaponType.entries.size} MYTHIC WEAPONS",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MythicGold,
+                                    letterSpacing = 1.2.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (equipFeedbackMessage != null) {
+                                    Surface(
+                                        color = TacticalGreen.copy(alpha = 0.24f),
+                                        border = BorderStroke(1.dp, TacticalGreen),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = equipFeedbackMessage!!,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TacticalGreen,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "PRIMARY: ${settings.primaryWeapon.shortName.uppercase()}  |  SECONDARY: ${settings.secondaryWeapon.shortName.uppercase()}",
                                 fontFamily = JetBrainsMonoFamily,
@@ -269,19 +339,45 @@ fun GunsmithModal(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        if (isPrim || isSec) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Surface(
-                                                color = if (isPrim) MythicGold.copy(alpha = 0.22f) else VanguardBlue.copy(alpha = 0.22f),
-                                                border = BorderStroke(1.dp, if (isPrim) MythicGold else VanguardBlue),
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        inspectedWeapon = weapon
+                                                        triggerEquipPrimary(weapon)
+                                                    }
+                                                    .testTag("quick_primary_${weapon.name.lowercase()}"),
+                                                color = if (isPrim) MythicGold.copy(alpha = 0.28f) else TacticalSlate,
+                                                border = BorderStroke(1.dp, if (isPrim) MythicGold else ArmorBorder),
                                                 shape = RoundedCornerShape(5.dp)
                                             ) {
                                                 Text(
-                                                    text = if (isPrim) "SLOT 1" else "SLOT 2",
+                                                    text = if (isPrim) "1ST ✓" else "1ST",
                                                     fontFamily = JetBrainsMonoFamily,
                                                     fontSize = 8.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (isPrim) MythicGold else VanguardBlue,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                    color = if (isPrim) MythicGold else TextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        inspectedWeapon = weapon
+                                                        triggerEquipSecondary(weapon)
+                                                    }
+                                                    .testTag("quick_secondary_${weapon.name.lowercase()}"),
+                                                color = if (isSec) VanguardBlue.copy(alpha = 0.28f) else TacticalSlate,
+                                                border = BorderStroke(1.dp, if (isSec) VanguardBlue else ArmorBorder),
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isSec) "2ND ✓" else "2ND",
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isSec) VanguardBlue else TextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
                                                 )
                                             }
                                         }
@@ -290,17 +386,63 @@ fun GunsmithModal(
                             }
                         }
 
-                        // Right Blueprint Inspector
+                        // Right 3D Blueprint & Loadout Inspector (compact flex layout so equip buttons never clip!)
                         Surface(
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            color = VoidObsidian.copy(alpha = 0.92f),
-                            border = BorderStroke(1.2.dp, appearance.uiAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier.weight(1.05f).fillMaxHeight(),
+                            color = VoidObsidian.copy(alpha = 0.94f),
+                            border = BorderStroke(1.2.dp, appearance.uiAccent.copy(alpha = 0.68f)),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxSize().padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxSize().padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                // Slot Quick-Inspect Switcher + Active Weapon Title
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { inspectedWeapon = settings.primaryWeapon },
+                                        color = if (inspectedWeapon == settings.primaryWeapon) MythicGold.copy(alpha = 0.22f) else TacticalSlate,
+                                        border = BorderStroke(1.dp, if (inspectedWeapon == settings.primaryWeapon) MythicGold else ArmorBorder),
+                                        shape = RoundedCornerShape(7.dp)
+                                    ) {
+                                        Text(
+                                            text = "1ST: ${settings.primaryWeapon.shortName.uppercase()}",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (inspectedWeapon == settings.primaryWeapon) MythicGold else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { inspectedWeapon = settings.secondaryWeapon },
+                                        color = if (inspectedWeapon == settings.secondaryWeapon) VanguardBlue.copy(alpha = 0.22f) else TacticalSlate,
+                                        border = BorderStroke(1.dp, if (inspectedWeapon == settings.secondaryWeapon) VanguardBlue else ArmorBorder),
+                                        shape = RoundedCornerShape(7.dp)
+                                    ) {
+                                        Text(
+                                            text = "2ND: ${settings.secondaryWeapon.shortName.uppercase()}",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (inspectedWeapon == settings.secondaryWeapon) VanguardBlue else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -310,56 +452,67 @@ fun GunsmithModal(
                                         Text(
                                             text = "${inspectedWeapon.shortName.uppercase()} • ${inspectedWeapon.category.label.uppercase()}",
                                             fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 10.sp,
+                                            fontSize = 9.sp,
                                             color = inspectedWeapon.category.accent
                                         )
                                         Text(
                                             text = appearance.skinName.uppercase(),
-                                            style = MaterialTheme.typography.titleLarge,
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = appearance.uiAccent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Surface(
-                                        color = appearance.uiAccent.copy(alpha = 0.20f),
-                                        border = BorderStroke(1.dp, appearance.uiAccent),
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = settings.weaponFinishTier.label,
-                                            fontFamily = JetBrainsMonoFamily,
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = appearance.uiAccent,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                        )
-                                    }
+                                    val dmgLabel = if (inspectedWeapon.pellets > 1) "${inspectedWeapon.baseDamage}x${inspectedWeapon.pellets}" else "${inspectedWeapon.baseDamage}"
+                                    val ammoSpec = if (inspectedWeapon.isMelee) "INF AMMO • MELEE" else "MAG ${inspectedWeapon.magSize} • ${(60f / inspectedWeapon.fireIntervalSec).toInt()} RPM"
+                                    Text(
+                                        text = "DMG $dmgLabel • $ammoSpec",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextSecondary
+                                    )
                                 }
 
+                                // Live Interactive 3D Weapon Showcase (flex weight so bottom buttons always remain visible)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(82.dp)
+                                        .weight(1f)
+                                        .heightIn(min = 68.dp, max = 116.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            Brush.radialGradient(
-                                                colors = listOf(appearance.uiAccent.copy(alpha = 0.24f), Color(0xFF070A10))
-                                            )
-                                        )
-                                        .border(1.dp, ArmorBorder, RoundedCornerShape(10.dp))
-                                        .padding(10.dp),
-                                    contentAlignment = Alignment.Center
+                                        .border(1.dp, appearance.uiAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                inspectYawDeg = (inspectYawDeg + dragAmount.x * 0.55f) % 360f
+                                                inspectPitchDeg = (inspectPitchDeg + dragAmount.y * 0.35f).coerceIn(-45f, 45f)
+                                            }
+                                        }
                                 ) {
-                                    WeaponSilhouetteCanvas(appearance = appearance, modifier = Modifier.fillMaxSize())
+                                    AndroidView(
+                                        factory = { weaponGlView },
+                                        update = {
+                                            weaponRenderer.appearance = appearance
+                                            weaponRenderer.sniperSkin = settings.sniperSkin
+                                            weaponRenderer.shotgunSkin = settings.shotgunSkin
+                                            weaponRenderer.karambitSkin = settings.karambitSkin
+                                            weaponRenderer.saberSkin = settings.saberSkin
+                                            weaponRenderer.userYawDeg = inspectYawDeg
+                                            weaponRenderer.userPitchDeg = inspectPitchDeg
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Text(
+                                        text = "3D VIEW • DRAG TO ROTATE",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 7.sp,
+                                        color = TextSecondary,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
                                 }
-
-                                Text(
-                                    text = "${inspectedWeapon.subtitle} • MAG ${inspectedWeapon.magSize}/${inspectedWeapon.reserveAmmo}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 9.sp,
-                                    color = TextSecondary
-                                )
 
                                 if (customSkins.isNotEmpty() && settings.weaponFinishTier == WeaponFinishTier.MYTHIC) {
                                     val activeSub = settings.skinFor(inspectedWeapon)
@@ -380,58 +533,74 @@ fun GunsmithModal(
                                                     fontFamily = JetBrainsMonoFamily,
                                                     fontSize = 8.sp,
                                                     color = if (sel) sk.uiAccent else TextSecondary,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                                 )
                                             }
                                         }
                                     }
                                 }
 
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    StatBarRow("DAMAGE", inspectedWeapon.statDamage, CrimsonFire)
-                                    StatBarRow("RANGE", inspectedWeapon.statRange, VanguardBlue)
-                                    StatBarRow("FIRE RATE", inspectedWeapon.statFireRate, MythicGold)
-                                    StatBarRow("MOBILITY", inspectedWeapon.statMobility, TacticalGreen)
+                                // Compact 2-Column Stat Grid so Equip buttons always stay pinned in view
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            StatBarRow("DMG", inspectedWeapon.statDamage, CrimsonFire)
+                                        }
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            StatBarRow("RNG", inspectedWeapon.statRange, VanguardBlue)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            StatBarRow("RATE", inspectedWeapon.statFireRate, MythicGold)
+                                        }
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            StatBarRow("MOB", inspectedWeapon.statMobility, TacticalGreen)
+                                        }
+                                    }
                                     StatBarRow("CONTROL", inspectedWeapon.statControl, appearance.uiAccent)
                                 }
 
-                                Spacer(Modifier.weight(1f))
-
+                                // Always-Visible Bottom Equip Buttons
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Button(
-                                        onClick = { onSelectPrimary(inspectedWeapon) },
-                                        modifier = Modifier.weight(1f).height(48.dp).testTag("equip_primary_button"),
+                                        onClick = { triggerEquipPrimary(inspectedWeapon) },
+                                        modifier = Modifier.weight(1f).height(44.dp).testTag("equip_primary_button"),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (settings.primaryWeapon == inspectedWeapon) MythicGold else CrimsonFire,
                                             contentColor = if (settings.primaryWeapon == inspectedWeapon) VoidObsidian else TextPrimary
                                         ),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Text(
-                                            if (settings.primaryWeapon == inspectedWeapon) "PRIMARY EQUIPPED" else "EQUIP PRIMARY",
+                                            if (settings.primaryWeapon == inspectedWeapon) "PRIMARY ✓" else "EQUIP PRIMARY",
                                             fontFamily = JetBrainsMonoFamily,
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
                                         )
                                     }
                                     OutlinedButton(
-                                        onClick = { onSelectSecondary(inspectedWeapon) },
-                                        modifier = Modifier.weight(1f).height(48.dp).testTag("equip_secondary_button"),
+                                        onClick = { triggerEquipSecondary(inspectedWeapon) },
+                                        modifier = Modifier.weight(1f).height(44.dp).testTag("equip_secondary_button"),
                                         border = BorderStroke(
                                             1.4.dp,
                                             if (settings.secondaryWeapon == inspectedWeapon) MythicGold else VanguardBlue
                                         ),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Text(
-                                            if (settings.secondaryWeapon == inspectedWeapon) "SECONDARY EQUIPPED" else "EQUIP SECONDARY",
+                                            if (settings.secondaryWeapon == inspectedWeapon) "SECONDARY ✓" else "EQUIP SECONDARY",
                                             fontFamily = JetBrainsMonoFamily,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (settings.secondaryWeapon == inspectedWeapon) MythicGold else VanguardBlue
+                                            color = if (settings.secondaryWeapon == inspectedWeapon) MythicGold else VanguardBlue,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -542,10 +711,16 @@ fun OperatorsModal(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    OperatorCrestCanvas(
-                                        op = op,
-                                        isMythic = settings.operatorTier == OperatorTier.MYTHIC,
-                                        modifier = Modifier.size(42.dp)
+                                    val (opRes, opTint) = operatorDrawableAndTint(op)
+                                    Image(
+                                        painter = painterResource(opRes),
+                                        contentDescription = op.opName,
+                                        contentScale = ContentScale.Crop,
+                                        colorFilter = opTint,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.2.dp, op.uiAccent, RoundedCornerShape(8.dp))
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -673,17 +848,17 @@ private fun CategoryChip(
 
 @Composable
 private fun StatBarRow(label: String, value: Float, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(
             text = label,
             fontFamily = JetBrainsMonoFamily,
             fontSize = 8.sp,
             color = TextSecondary,
-            modifier = Modifier.width(62.dp)
+            modifier = Modifier.width(42.dp)
         )
         LinearProgressIndicator(
             progress = { value.coerceIn(0.05f, 1f) },
-            modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)),
+            modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)),
             color = color,
             trackColor = ArmorSurface
         )
@@ -693,7 +868,7 @@ private fun StatBarRow(label: String, value: Float, color: Color) {
             fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
             color = color,
-            modifier = Modifier.width(24.dp)
+            modifier = Modifier.width(22.dp)
         )
     }
 }
@@ -985,6 +1160,40 @@ fun WeaponSilhouetteCanvas(
                 if (appearance.hasMythicCore) {
                     drawLine(glow, Offset(w * 0.27f, cy - h * 0.015f), Offset(w * 0.66f, cy - h * 0.015f), strokeWidth = 2.4f)
                     drawLine(glow.copy(alpha = 0.85f), Offset(w * 0.77f, cy - h * 0.055f), Offset(w * 0.77f, cy + h * 0.025f), strokeWidth = 2.2f)
+                }
+            }
+
+            WeaponCategory.MELEE -> {
+                if (appearance.weapon == WeaponType.KARAMBIT) {
+                    // Retention ring + ergonomic grip + curved Karambit claw blade
+                    drawCircle(color = trim, radius = h * 0.16f, center = Offset(w * 0.17f, cy + h * 0.14f), style = Stroke(width = 3.2f))
+                    val handle = Path().apply {
+                        moveTo(w * 0.22f, cy + h * 0.05f)
+                        quadraticTo(w * 0.36f, cy - h * 0.12f, w * 0.50f, cy - h * 0.06f)
+                        lineTo(w * 0.48f, cy + h * 0.08f)
+                        quadraticTo(w * 0.36f, cy + h * 0.05f, w * 0.25f, cy + h * 0.16f)
+                        close()
+                    }
+                    drawPath(handle, base)
+                    drawRoundRect(trim, Offset(w * 0.48f, cy - h * 0.11f), Size(w * 0.05f, h * 0.22f), CornerRadius(2f, 2f))
+                    val blade = Path().apply {
+                        moveTo(w * 0.52f, cy - h * 0.09f)
+                        quadraticTo(w * 0.76f, cy - h * 0.16f, w * 0.90f, cy + h * 0.18f)
+                        quadraticTo(w * 0.72f, cy + h * 0.02f, w * 0.52f, cy + h * 0.06f)
+                        close()
+                    }
+                    drawPath(blade, accent)
+                    drawPath(blade, glow.copy(alpha = 0.85f), style = Stroke(width = 2.0f))
+                } else {
+                    // Star Wars Lightsaber Sword: machined hilt + emitter shroud + white-hot core plasma blade
+                    drawRoundRect(gunMetal, Offset(w * 0.06f, cy - h * 0.10f), Size(w * 0.26f, h * 0.20f), CornerRadius(3f, 3f))
+                    drawRect(darkSteel, Offset(w * 0.11f, cy - h * 0.11f), Size(w * 0.08f, h * 0.22f))
+                    drawRoundRect(trim, Offset(w * 0.28f, cy - h * 0.13f), Size(w * 0.06f, h * 0.26f), CornerRadius(2f, 2f))
+                    // Outer plasma glow
+                    drawRoundRect(glow.copy(alpha = 0.42f), Offset(w * 0.33f, cy - h * 0.11f), Size(w * 0.62f, h * 0.22f), CornerRadius(8f, 8f))
+                    drawRoundRect(glow.copy(alpha = 0.88f), Offset(w * 0.33f, cy - h * 0.07f), Size(w * 0.61f, h * 0.14f), CornerRadius(6f, 6f))
+                    // White-hot plasma core
+                    drawRoundRect(Color.White, Offset(w * 0.33f, cy - h * 0.035f), Size(w * 0.60f, h * 0.07f), CornerRadius(4f, 4f))
                 }
             }
         }

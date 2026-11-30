@@ -166,7 +166,7 @@ class ExampleUnitTest {
     fun all_five_maps_and_24_mythic_operators_work_in_engine() {
         val maps = com.example.model.GameMapId.entries
         assertEquals(5, maps.size)
-        assertEquals(24, com.example.model.OperatorSkin.entries.size)
+        assertEquals(26, com.example.model.OperatorSkin.entries.size)
         assertTrue(com.example.model.OperatorSkin.entries.all { it.title.startsWith("Mythic:") })
 
         val engine = GameEngine(TacticalAudioEngine())
@@ -211,12 +211,13 @@ class ExampleUnitTest {
 
     @Test
     fun thirty_codm_weapons_mythic_skins_and_auto_fire_work() {
-        assertEquals(30, WeaponType.entries.size)
+        assertEquals(32, WeaponType.entries.size)
         assertEquals(7, WeaponType.byCategory(com.example.model.WeaponCategory.AR).size)
         assertEquals(5, WeaponType.byCategory(com.example.model.WeaponCategory.SHOTGUN).size)
         assertEquals(6, WeaponType.byCategory(com.example.model.WeaponCategory.SNIPER).size)
         assertEquals(6, WeaponType.byCategory(com.example.model.WeaponCategory.LMG).size)
         assertEquals(6, WeaponType.byCategory(com.example.model.WeaponCategory.MARKSMAN).size)
+        assertEquals(2, WeaponType.byCategory(com.example.model.WeaponCategory.MELEE).size)
         assertTrue(WeaponType.entries.all { it.mythicName.isNotBlank() })
 
         val mythicSettings = GameSettings(
@@ -253,6 +254,88 @@ class ExampleUnitTest {
         engine.step(0.02f)
         assertEquals(WeaponType.MG42, engine.captureHudState().weapon)
         assertEquals(125, engine.captureHudState().ammoInMag)
+    }
+
+    @Test
+    fun karambit_and_star_saber_melee_and_swap_effects_work() {
+        val karambitSettings = GameSettings(
+            primaryWeapon = WeaponType.KARAMBIT,
+            secondaryWeapon = WeaponType.STAR_SABER,
+            karambitSkin = com.example.model.WeaponSkin.KARAMBIT_TITANIUM_FADE,
+            saberSkin = com.example.model.WeaponSkin.SABER_SITH_CRIMSON
+        )
+        assertEquals("Titanium Fade", karambitSettings.resolveWeaponAppearance(WeaponType.KARAMBIT).skinName)
+        assertEquals("Sith Crimson", karambitSettings.resolveWeaponAppearance(WeaponType.STAR_SABER).skinName)
+        assertTrue(WeaponType.KARAMBIT.isMelee)
+        assertTrue(WeaponType.STAR_SABER.isMelee)
+
+        val engine = GameEngine(TacticalAudioEngine())
+        engine.settings = karambitSettings
+        engine.startOfflineMatch(
+            difficulty = BotDifficulty.EASY,
+            playerWeapon = WeaponType.M4,
+            playerTeam = Team.BLUE,
+            targetScore = 40,
+            mapId = com.example.model.GameMapId.SHIPMENT,
+            secondaryWeapon = WeaponType.STAR_SABER
+        )
+
+        // Spend some primary M4 ammo
+        engine.setFireHeld(true)
+        repeat(5) { engine.step(0.02f) }
+        engine.setFireHeld(false)
+        val m4AmmoAfterShot = engine.captureHudState().ammoInMag
+        assertTrue("M4 should consume rounds", m4AmmoAfterShot < WeaponType.M4.magSize)
+
+        // Swap to Star Saber -> triggers swap effects and burst particles
+        engine.requestSwapWeapon()
+        engine.step(0.02f)
+        val swapHud = engine.captureHudState()
+        val swapFrame = engine.captureRenderFrame()
+        assertEquals(WeaponType.STAR_SABER, swapHud.weapon)
+        assertTrue("Swap animation progress should activate", swapHud.weaponSwapProgress > 0.5f)
+        assertTrue("Swap should spawn particle effects", swapFrame.particles.isNotEmpty())
+
+        // Advance simulated time (each step is clamped to <=0.05s) to clear swap cooldown
+        repeat(10) { engine.step(0.03f) }
+        val enemyId = engine.captureHudState().scoreboard.first { it.team == Team.RED }.id
+        engine.setCombatantPoseForTest(0, 0f, 0.05f, -12f, yawDeg = 0f, pitchDeg = 0f)
+        engine.setCombatantPoseForTest(enemyId, 0f, 0.05f, -9.8f, yawDeg = 180f, pitchDeg = 0f)
+        engine.setFireHeld(true)
+        engine.step(0.02f)
+        engine.setFireHeld(false)
+
+        val afterSlash = engine.captureHudState()
+        assertTrue("Star Saber slash should animate swing", afterSlash.meleeSwingProgress > 0.3f)
+        assertTrue("Star Saber slash should score lethal melee hit", afterSlash.lastHitDamage >= 100)
+        assertTrue("Star Saber kill should add team score", afterSlash.blueScore >= 1)
+
+        // Swap back to M4 and verify M4 ammo was preserved cleanly!
+        engine.requestSwapWeapon()
+        engine.step(0.02f)
+        val backToM4 = engine.captureHudState()
+        assertEquals(WeaponType.M4, backToM4.weapon)
+        assertEquals(m4AmmoAfterShot, backToM4.ammoInMag)
+
+        // Also test Karambit equipped in primary slot
+        engine.startOfflineMatch(
+            difficulty = BotDifficulty.EASY,
+            playerWeapon = WeaponType.KARAMBIT,
+            playerTeam = Team.BLUE,
+            targetScore = 40,
+            mapId = com.example.model.GameMapId.SHIPMENT,
+            secondaryWeapon = WeaponType.STAR_SABER
+        )
+        val karambitEnemyId = engine.captureHudState().scoreboard.first { it.team == Team.RED }.id
+        engine.setCombatantPoseForTest(0, 0f, 0.05f, -12f, yawDeg = 0f, pitchDeg = 0f)
+        engine.setCombatantPoseForTest(karambitEnemyId, 0f, 0.05f, -10.0f, yawDeg = 180f, pitchDeg = 0f)
+        engine.setFireHeld(true)
+        engine.step(0.02f)
+        engine.setFireHeld(false)
+        val afterKarambit = engine.captureHudState()
+        assertEquals(WeaponType.KARAMBIT, afterKarambit.weapon)
+        assertTrue("Karambit slash should animate swing", afterKarambit.meleeSwingProgress > 0.3f)
+        assertTrue("Karambit should deal melee damage", afterKarambit.lastHitDamage >= 80)
     }
 
     @Test

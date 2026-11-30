@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Process
 import com.example.model.WeaponCategory
+import com.example.model.WeaponType
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.min
@@ -61,6 +62,10 @@ class TacticalAudioEngine {
     private val sniperInspectPcm: ShortArray
     private val shotgunInspectPcm: ShortArray
     private val uiClickPcm: ShortArray
+    private val karambitSlashPcm: ShortArray
+    private val lightsaberSlashPcm: ShortArray
+    private val karambitSwapPcm: ShortArray
+    private val lightsaberIgnitePcm: ShortArray
 
     init {
         sniperPcm = synthesizeSniperShot()
@@ -87,6 +92,10 @@ class TacticalAudioEngine {
         sniperInspectPcm = synthesizeSniperInspect()
         shotgunInspectPcm = synthesizeShotgunInspect()
         uiClickPcm = synthesizeUiClick()
+        karambitSlashPcm = synthesizeKarambitSlash()
+        lightsaberSlashPcm = synthesizeLightsaberSlash()
+        karambitSwapPcm = synthesizeKarambitSwap()
+        lightsaberIgnitePcm = synthesizeLightsaberIgnite()
     }
 
     fun startMixer() {
@@ -199,13 +208,17 @@ class TacticalAudioEngine {
         hitmarkerEnabled = hitmarker
     }
 
-    fun playWeaponShot(category: WeaponCategory) {
+    fun playWeaponShot(category: WeaponCategory, weapon: WeaponType? = null) {
         when (category) {
             WeaponCategory.AR -> enqueueVoice(arPcm, 0.96f)
             WeaponCategory.SHOTGUN -> enqueueVoice(shotgunPcm, 1.20f)
             WeaponCategory.SNIPER -> enqueueVoice(sniperPcm, 1.22f)
             WeaponCategory.LMG -> enqueueVoice(lmgPcm, 0.94f)
             WeaponCategory.MARKSMAN -> enqueueVoice(marksmanPcm, 1.12f)
+            WeaponCategory.MELEE -> {
+                if (weapon == WeaponType.STAR_SABER) enqueueVoice(lightsaberSlashPcm, 1.05f)
+                else enqueueVoice(karambitSlashPcm, 0.96f)
+            }
         }
     }
 
@@ -214,22 +227,29 @@ class TacticalAudioEngine {
             WeaponCategory.SNIPER, WeaponCategory.MARKSMAN -> distantSniperPcm
             WeaponCategory.SHOTGUN -> distantShotgunPcm
             WeaponCategory.AR, WeaponCategory.LMG -> distantArPcm
+            WeaponCategory.MELEE -> karambitSlashPcm
         }
         enqueueVoice(pcm, distanceGain.coerceIn(0.08f, 0.52f))
     }
 
     fun playReload(category: WeaponCategory) {
+        if (category == WeaponCategory.MELEE) return
         val pcm = when (category) {
             WeaponCategory.SNIPER, WeaponCategory.MARKSMAN -> sniperReloadPcm
             WeaponCategory.SHOTGUN -> shotgunReloadPcm
             WeaponCategory.AR -> arReloadPcm
             WeaponCategory.LMG -> lmgReloadPcm
+            WeaponCategory.MELEE -> return
         }
         enqueueVoice(pcm, 0.88f)
     }
 
     fun playInspect(category: WeaponCategory) {
-        enqueueVoice(if (category == WeaponCategory.SHOTGUN || category == WeaponCategory.LMG) shotgunInspectPcm else sniperInspectPcm, 0.78f)
+        when (category) {
+            WeaponCategory.MELEE -> enqueueVoice(karambitSwapPcm, 0.84f)
+            WeaponCategory.SHOTGUN, WeaponCategory.LMG -> enqueueVoice(shotgunInspectPcm, 0.78f)
+            else -> enqueueVoice(sniperInspectPcm, 0.78f)
+        }
     }
 
     fun playSniperShot() = enqueueVoice(sniperPcm, 1.22f)
@@ -243,7 +263,13 @@ class TacticalAudioEngine {
     fun playFootstep() = enqueueVoice(footstepPcm, 0.42f)
     fun playKillConfirm() = enqueueVoice(killConfirmPcm, 0.88f)
     fun playAdsZoom(zoomingIn: Boolean) = enqueueVoice(if (zoomingIn) adsInPcm else adsOutPcm, 0.62f)
-    fun playWeaponSwap() = enqueueVoice(swapPcm, 0.70f)
+    fun playWeaponSwap(weapon: WeaponType? = null) {
+        when (weapon) {
+            WeaponType.STAR_SABER -> enqueueVoice(lightsaberIgnitePcm, 0.92f)
+            WeaponType.KARAMBIT -> enqueueVoice(karambitSwapPcm, 0.86f)
+            else -> enqueueVoice(swapPcm, 0.78f)
+        }
+    }
     fun playInspect(isSniper: Boolean = true) =
         enqueueVoice(if (isSniper) sniperInspectPcm else shotgunInspectPcm, 0.78f)
     fun playUiClick() = enqueueVoice(uiClickPcm, 0.52f)
@@ -629,6 +655,75 @@ class TacticalAudioEngine {
                 (sin(2.0 * PI * 940.0 * t3).toFloat() + (rng.nextFloat() - 0.5f) * 0.5f) * exp(-t3 * 42f) * 0.92f
             } else 0f
             out[i] = ((latch + beltFeed + coverSlam).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeKarambitSlash(): ShortArray {
+        val len = (sampleRate * 0.24f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(911)
+        var bp = 0f
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = sin(PI * (t / 0.24f)).toFloat() * exp(-t * 4.5f)
+            val air = rng.nextFloat() * 2f - 1f
+            bp = bp * 0.64f + air * 0.36f
+            val shing = sin(2.0 * PI * (2600.0 + t * 2400.0) * t).toFloat() * exp(-t * 18f) * 0.32f
+            val s = ((bp * 0.92f + shing) * env * 1.1f).coerceIn(-1f, 1f)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeLightsaberSlash(): ShortArray {
+        val len = (sampleRate * 0.34f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(912)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val env = sin(PI * (t / 0.34f)).toFloat() * exp(-t * 2.2f)
+            // Classic plasma Doppler hum + crackle
+            val freq = 108.0 + 95.0 * sin(PI * (t / 0.34f))
+            val hum = (sin(2.0 * PI * freq * t) * 0.65 +
+                sin(2.0 * PI * freq * 2.0 * t) * 0.28 +
+                sin(2.0 * PI * freq * 3.0 * t) * 0.14).toFloat()
+            val crackle = (rng.nextFloat() * 2f - 1f) * exp(-t * 14f) * 0.28f
+            val s = ((hum * env + crackle) * 0.95f).coerceIn(-1f, 1f)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeKarambitSwap(): ShortArray {
+        val len = (sampleRate * 0.28f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(913)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val spinAir = (rng.nextFloat() * 2f - 1f) * sin(PI * (t / 0.28f)).toFloat() * 0.30f
+            val ringPing = if (t in 0.08f..0.24f) {
+                val rt = t - 0.08f
+                (sin(2.0 * PI * 3400.0 * rt) * 0.55 + sin(2.0 * PI * 5100.0 * rt) * 0.35).toFloat() * exp(-rt * 22f)
+            } else 0f
+            val lock = if (t < 0.05f) sin(2.0 * PI * 1820.0 * t).toFloat() * exp(-t * 60f) * 0.45f else 0f
+            out[i] = ((spinAir + ringPing + lock).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeLightsaberIgnite(): ShortArray {
+        // Plasma snap-hiss ignition burst settling into low kyber crystal hum
+        val len = (sampleRate * 0.44f).toInt()
+        val out = ShortArray(len)
+        val rng = Random(914)
+        for (i in 0 until len) {
+            val t = i.toFloat() / sampleRate
+            val snap = (rng.nextFloat() * 2f - 1f) * exp(-t * 20f) * 0.72f
+            val hissSweep = sin(2.0 * PI * (1240.0 * exp(-t * 7.0) + 122.0) * t).toFloat() * exp(-t * 5.2f) * 0.55f
+            val humEnv = (t / 0.08f).coerceAtMost(1f) * exp(-(t - 0.08f).coerceAtLeast(0f) * 2.8f)
+            val hum = (sin(2.0 * PI * 116.0 * t) * 0.55 + sin(2.0 * PI * 232.0 * t) * 0.22).toFloat() * humEnv
+            out[i] = ((snap + hissSweep + hum).coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
         }
         return out
     }

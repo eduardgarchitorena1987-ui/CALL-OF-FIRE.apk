@@ -58,6 +58,8 @@ class SettingsRepository(private val context: Context) {
         val OPERATOR_TIER = stringPreferencesKey("operator_tier")
         val SNIPER_SKIN = stringPreferencesKey("sniper_skin")
         val SHOTGUN_SKIN = stringPreferencesKey("shotgun_skin")
+        val KARAMBIT_SKIN = stringPreferencesKey("karambit_skin")
+        val SABER_SKIN = stringPreferencesKey("saber_skin")
         val OPERATOR_SKIN = stringPreferencesKey("operator_skin")
         val SELECTED_MAP = stringPreferencesKey("selected_map")
 
@@ -114,6 +116,10 @@ class SettingsRepository(private val context: Context) {
                 ?: WeaponSkin.SNIPER_LOTUS_FLAMES,
             shotgunSkin = prefs[Keys.SHOTGUN_SKIN]?.let { runCatching { WeaponSkin.valueOf(it) }.getOrNull() }
                 ?: WeaponSkin.SHOTGUN_GLORIOUS_BLAZE,
+            karambitSkin = prefs[Keys.KARAMBIT_SKIN]?.let { runCatching { WeaponSkin.valueOf(it) }.getOrNull() }
+                ?: WeaponSkin.KARAMBIT_CRIMSON_CLAW,
+            saberSkin = prefs[Keys.SABER_SKIN]?.let { runCatching { WeaponSkin.valueOf(it) }.getOrNull() }
+                ?: WeaponSkin.SABER_KYBER_CYAN,
             operatorSkin = prefs[Keys.OPERATOR_SKIN]?.let { runCatching { OperatorSkin.valueOf(it) }.getOrNull() }
                 ?: OperatorSkin.GHOST_ETERNAL,
             selectedMap = prefs[Keys.SELECTED_MAP]?.let { runCatching { GameMapId.valueOf(it) }.getOrNull() }
@@ -151,6 +157,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.OPERATOR_TIER] = settings.operatorTier.name
             prefs[Keys.SNIPER_SKIN] = settings.sniperSkin.name
             prefs[Keys.SHOTGUN_SKIN] = settings.shotgunSkin.name
+            prefs[Keys.KARAMBIT_SKIN] = settings.karambitSkin.name
+            prefs[Keys.SABER_SKIN] = settings.saberSkin.name
             prefs[Keys.OPERATOR_SKIN] = settings.operatorSkin.name
             prefs[Keys.SELECTED_MAP] = settings.selectedMap.name
             settings.hudLayout.forEach { (id, cfg) ->

@@ -182,6 +182,18 @@ object TextureGenerator {
                 paint.strokeWidth = 2.4f
                 canvas.drawLine(0f, 124f, size.toFloat(), 124f, paint)
             }
+            WeaponCategory.MELEE -> {
+                // Forged Damascus steel swirl grain & satin bevel edge
+                paint.strokeWidth = 1.8f
+                for (y in 12 until size step 10) {
+                    val shade = if ((y / 10) % 2 == 0) 220 else 156
+                    paint.color = Color.argb(48, shade, shade + 4, shade + 10)
+                    canvas.drawLine(0f, y.toFloat(), size.toFloat(), y + (rng.nextFloat() - 0.5f) * 6f, paint)
+                }
+                paint.color = Color.argb(120, 232, 240, 248)
+                paint.strokeWidth = 3.0f
+                canvas.drawLine(0f, 36f, size.toFloat(), 36f, paint)
+            }
         }
         return bmp
     }

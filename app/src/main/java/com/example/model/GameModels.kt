@@ -17,7 +17,8 @@ enum class WeaponCategory(
     SHOTGUN("Shotguns", "SG", EmberOrange),
     SNIPER("Sniper Rifles", "SR", CrimsonFire),
     LMG("Light Machine Guns", "LMG", MythicGold),
-    MARKSMAN("Marksman Rifles", "MR", TacticalGreen)
+    MARKSMAN("Marksman Rifles", "MR", TacticalGreen),
+    MELEE("Melee Blades", "MELEE", Color(0xFF38BDF8))
 }
 
 enum class WeaponFinishTier(val label: String) {
@@ -29,6 +30,26 @@ enum class WeaponFinishTier(val label: String) {
 enum class OperatorTier(val label: String) {
     MYTHIC("MYTHIC"),
     TACTICAL("TACTICAL")
+}
+
+enum class WeaponModelProfile {
+    AR_CARBINE,
+    AR_KALASH,
+    AR_MODULAR,
+    SHOTGUN_PUMP,
+    SHOTGUN_LEVER,
+    SHOTGUN_DRUM,
+    SHOTGUN_DOUBLE,
+    SNIPER_BOLT,
+    SNIPER_AMR,
+    SNIPER_SEMI,
+    LMG_SADDLE,
+    LMG_SHROUD,
+    LMG_BELT,
+    MARKSMAN_BOLT,
+    MARKSMAN_DMR,
+    MELEE_KARAMBIT,
+    MELEE_LIGHTSABER
 }
 
 enum class WeaponType(
@@ -519,10 +540,63 @@ enum class WeaponType(
         baseRgb = Triple(0.38f, 0.24f, 0.14f), accentRgb = Triple(0.94f, 0.76f, 0.22f),
         trimRgb = Triple(0.98f, 0.88f, 0.44f), glowRgb = Triple(1.0f, 0.72f, 0.20f),
         uiAccent = MythicGold
+    ),
+
+    // === MELEE BLADES (2) ===
+    KARAMBIT(
+        shortName = "Karambit",
+        mythicName = "Crimson Claw",
+        category = WeaponCategory.MELEE,
+        subtitle = "Curved Talon Tactical Melee Knife",
+        isAutomatic = false,
+        magSize = 1, reserveAmmo = 0, fireIntervalSec = 0.42f, reloadDurationSec = 0f,
+        baseDamage = 88, headshotMultiplier = 1.75f, pellets = 1,
+        hipSpreadRad = 0f, adsSpreadRad = 0f, adsFovDeg = 74f,
+        recoilPitchDeg = 0f, recoilYawDeg = 0f, maxRange = 3.2f,
+        statDamage = 0.90f, statRange = 0.14f, statFireRate = 0.86f, statMobility = 0.99f, statControl = 0.96f,
+        baseRgb = Triple(0.11f, 0.12f, 0.15f), accentRgb = Triple(0.88f, 0.14f, 0.22f),
+        trimRgb = Triple(0.96f, 0.78f, 0.26f), glowRgb = Triple(1.0f, 0.26f, 0.34f),
+        uiAccent = CrimsonFire
+    ),
+    STAR_SABER(
+        shortName = "Star Saber",
+        mythicName = "Kyber Nova",
+        category = WeaponCategory.MELEE,
+        subtitle = "Plasma Energy Lightsaber Sword",
+        isAutomatic = false,
+        magSize = 1, reserveAmmo = 0, fireIntervalSec = 0.48f, reloadDurationSec = 0f,
+        baseDamage = 115, headshotMultiplier = 1.65f, pellets = 1,
+        hipSpreadRad = 0f, adsSpreadRad = 0f, adsFovDeg = 74f,
+        recoilPitchDeg = 0f, recoilYawDeg = 0f, maxRange = 3.8f,
+        statDamage = 0.98f, statRange = 0.22f, statFireRate = 0.80f, statMobility = 0.96f, statControl = 0.94f,
+        baseRgb = Triple(0.24f, 0.26f, 0.30f), accentRgb = Triple(0.14f, 0.72f, 1.0f),
+        trimRgb = Triple(0.96f, 0.80f, 0.30f), glowRgb = Triple(0.22f, 0.90f, 1.0f),
+        uiAccent = Color(0xFF38BDF8)
     );
 
     val displayName: String get() = "$shortName $mythicName"
     val code: String get() = category.shortCode
+    val isMelee: Boolean get() = category == WeaponCategory.MELEE
+    val modelProfile: WeaponModelProfile
+        get() = when (this) {
+            M4, GRAU_556, M13 -> WeaponModelProfile.AR_CARBINE
+            AK47, AK117 -> WeaponModelProfile.AR_KALASH
+            KILO_141, KRIG_6 -> WeaponModelProfile.AR_MODULAR
+            KRM_262, BY15 -> WeaponModelProfile.SHOTGUN_PUMP
+            HS0405 -> WeaponModelProfile.SHOTGUN_LEVER
+            JAK12 -> WeaponModelProfile.SHOTGUN_DRUM
+            R9_0 -> WeaponModelProfile.SHOTGUN_DOUBLE
+            DL_Q33, LOCUS, LW3_TUNDRA -> WeaponModelProfile.SNIPER_BOLT
+            HDR, ZRG_20MM -> WeaponModelProfile.SNIPER_AMR
+            ARCTIC_50 -> WeaponModelProfile.SNIPER_SEMI
+            HOLGER_26, UL736 -> WeaponModelProfile.LMG_SADDLE
+            MG42, CHOPPER -> WeaponModelProfile.LMG_SHROUD
+            RPD, PKM -> WeaponModelProfile.LMG_BELT
+            KILO_BOLT, SPR_208, MK2 -> WeaponModelProfile.MARKSMAN_BOLT
+            SKS, TYPE_63, M1_GARAND -> WeaponModelProfile.MARKSMAN_DMR
+            KARAMBIT -> WeaponModelProfile.MELEE_KARAMBIT
+            STAR_SABER -> WeaponModelProfile.MELEE_LIGHTSABER
+        }
 
     companion object {
         val SNIPER: WeaponType get() = DL_Q33
@@ -612,13 +686,66 @@ enum class WeaponSkin(
         trimRgb = Triple(0.55f, 0.96f, 0.22f),
         glowRgb = Triple(0.24f, 1.0f, 0.42f),
         uiAccent = TacticalGreen
+    ),
+    KARAMBIT_CRIMSON_CLAW(
+        weapon = WeaponType.KARAMBIT,
+        skinName = "Crimson Claw",
+        subtitle = "Obsidian Carbon & Ruby Edge",
+        baseRgb = Triple(0.11f, 0.12f, 0.15f),
+        accentRgb = Triple(0.88f, 0.14f, 0.22f),
+        trimRgb = Triple(0.96f, 0.78f, 0.26f),
+        glowRgb = Triple(1.0f, 0.26f, 0.34f),
+        uiAccent = CrimsonFire
+    ),
+    KARAMBIT_TITANIUM_FADE(
+        weapon = WeaponType.KARAMBIT,
+        skinName = "Titanium Fade",
+        subtitle = "Anodized Gold & Prism Steel",
+        baseRgb = Triple(0.22f, 0.24f, 0.28f),
+        accentRgb = Triple(0.95f, 0.68f, 0.18f),
+        trimRgb = Triple(0.98f, 0.88f, 0.40f),
+        glowRgb = Triple(1.0f, 0.74f, 0.22f),
+        uiAccent = MythicGold
+    ),
+    SABER_KYBER_CYAN(
+        weapon = WeaponType.STAR_SABER,
+        skinName = "Kyber Cyan",
+        subtitle = "Jedi Guardian Plasma Core",
+        baseRgb = Triple(0.24f, 0.26f, 0.30f),
+        accentRgb = Triple(0.14f, 0.72f, 1.0f),
+        trimRgb = Triple(0.96f, 0.80f, 0.30f),
+        glowRgb = Triple(0.22f, 0.90f, 1.0f),
+        uiAccent = Color(0xFF38BDF8)
+    ),
+    SABER_SITH_CRIMSON(
+        weapon = WeaponType.STAR_SABER,
+        skinName = "Sith Crimson",
+        subtitle = "Overcharged Dark Kyber Blade",
+        baseRgb = Triple(0.10f, 0.10f, 0.12f),
+        accentRgb = Triple(0.94f, 0.12f, 0.16f),
+        trimRgb = Triple(0.76f, 0.78f, 0.84f),
+        glowRgb = Triple(1.0f, 0.18f, 0.22f),
+        uiAccent = CrimsonFire
+    ),
+    SABER_AMETHYST_NOVA(
+        weapon = WeaponType.STAR_SABER,
+        skinName = "Amethyst Nova",
+        subtitle = "Master Violet Plasma Edge",
+        baseRgb = Triple(0.16f, 0.14f, 0.20f),
+        accentRgb = Triple(0.68f, 0.26f, 0.98f),
+        trimRgb = Triple(0.96f, 0.78f, 0.24f),
+        glowRgb = Triple(0.78f, 0.36f, 1.0f),
+        uiAccent = Color(0xFFA855F7)
     );
 
     companion object {
         fun forWeapon(weapon: WeaponType): List<WeaponSkin> = entries.filter { it.weapon == weapon }
-        fun defaultFor(weapon: WeaponType): WeaponSkin =
-            if (weapon == WeaponType.KRM_262 || weapon.category == WeaponCategory.SHOTGUN) SHOTGUN_GLORIOUS_BLAZE
-            else SNIPER_LOTUS_FLAMES
+        fun defaultFor(weapon: WeaponType): WeaponSkin = when (weapon) {
+            WeaponType.KRM_262 -> SHOTGUN_GLORIOUS_BLAZE
+            WeaponType.KARAMBIT -> KARAMBIT_CRIMSON_CLAW
+            WeaponType.STAR_SABER -> SABER_KYBER_CYAN
+            else -> if (weapon.category == WeaponCategory.SHOTGUN) SHOTGUN_GLORIOUS_BLAZE else SNIPER_LOTUS_FLAMES
+        }
     }
 }
 
@@ -925,6 +1052,16 @@ enum class OperatorSkin(
         opName = "DARK SHEPHERD", title = "Mythic: Soul Harvester", roleTag = "REAPER ORDER",
         armorRgb = Triple(0.08f, 0.08f, 0.11f), accentRgb = Triple(0.18f, 0.82f, 0.92f),
         glowRgb = Triple(0.26f, 0.96f, 1.0f), helmetStyle = 4, portraitKind = 2, uiAccent = Color(0xFF22D3EE)
+    ),
+    AURELIUS_SOVEREIGN(
+        opName = "AURELIUS", title = "Mythic: Golden Sovereign", roleTag = "ROYAL VANGUARD",
+        armorRgb = Triple(0.10f, 0.14f, 0.28f), accentRgb = Triple(0.95f, 0.77f, 0.24f),
+        glowRgb = Triple(0.92f, 0.18f, 0.20f), helmetStyle = 2, portraitKind = 4, uiAccent = MythicGold
+    ),
+    KESTREL_OFFICER(
+        opName = "KESTREL", title = "Mythic: Shadow Officer", roleTag = "BLACK OPS COMMAND",
+        armorRgb = Triple(0.09f, 0.10f, 0.13f), accentRgb = Triple(0.68f, 0.20f, 0.24f),
+        glowRgb = Triple(0.92f, 0.76f, 0.26f), helmetStyle = 1, portraitKind = 5, uiAccent = CrimsonFire
     )
 }
 
@@ -986,6 +1123,8 @@ data class GameSettings(
     val operatorTier: OperatorTier = OperatorTier.MYTHIC,
     val sniperSkin: WeaponSkin = WeaponSkin.SNIPER_LOTUS_FLAMES,
     val shotgunSkin: WeaponSkin = WeaponSkin.SHOTGUN_GLORIOUS_BLAZE,
+    val karambitSkin: WeaponSkin = WeaponSkin.KARAMBIT_CRIMSON_CLAW,
+    val saberSkin: WeaponSkin = WeaponSkin.SABER_KYBER_CYAN,
     val operatorSkin: OperatorSkin = OperatorSkin.GHOST_ETERNAL,
     val selectedMap: GameMapId = GameMapId.CROSSFIRE,
     val hudLayout: Map<HudButtonId, HudButtonConfig> = defaultHudLayout()
@@ -994,6 +1133,8 @@ data class GameSettings(
         when (weapon) {
             WeaponType.DL_Q33 -> sniperSkin
             WeaponType.KRM_262 -> shotgunSkin
+            WeaponType.KARAMBIT -> karambitSkin
+            WeaponType.STAR_SABER -> saberSkin
             else -> WeaponSkin.defaultFor(weapon)
         }
 
@@ -1001,6 +1142,8 @@ data class GameSettings(
         val customSkin = when (weapon) {
             WeaponType.DL_Q33 -> sniperSkin
             WeaponType.KRM_262 -> shotgunSkin
+            WeaponType.KARAMBIT -> karambitSkin
+            WeaponType.STAR_SABER -> saberSkin
             else -> null
         }
         return when (weaponFinishTier) {
@@ -1166,6 +1309,8 @@ data class HudState(
     val killBannerText: String? = null,
     val killBannerAlpha: Float = 0f,
     val isInspecting: Boolean = false,
+    val weaponSwapProgress: Float = 0f,
+    val meleeSwingProgress: Float = 0f,
     val cameraPerspective: CameraPerspective = CameraPerspective.FIRST_PERSON,
     val mapId: GameMapId = GameMapId.CROSSFIRE,
     val killFeed: List<KillFeedEntry> = emptyList(),

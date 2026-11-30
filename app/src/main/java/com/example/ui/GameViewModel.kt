@@ -25,8 +25,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class AppScreen {
     HOME,
@@ -74,10 +77,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _isMatchPaused = MutableStateFlow(false)
     val isMatchPaused: StateFlow<Boolean> = _isMatchPaused.asStateFlow()
 
+    private val settingsWriteMutex = Mutex()
+    @Volatile
+    private var hasLocalSettingsMutation = false
+
     init {
         audioEngine.startMixer()
         viewModelScope.launch {
-            settingsRepo.settingsFlow.collect { loaded ->
+            val loaded = runCatching { settingsRepo.settingsFlow.first() }.getOrNull()
+            if (loaded != null && !hasLocalSettingsMutation) {
                 _settings.value = loaded
                 _selectedWeapon.value = loaded.primaryWeapon
                 gameEngine.settings = loaded
@@ -112,21 +120,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPrimaryWeapon(weapon: WeaponType) {
         audioEngine.playUiClick()
-        _selectedWeapon.value = weapon
-        hotspotManager.updateLocalWeapon(weapon)
         updateSettings { cur ->
             val nextSec = if (cur.secondaryWeapon == weapon) cur.primaryWeapon else cur.secondaryWeapon
             cur.copy(primaryWeapon = weapon, secondaryWeapon = nextSec)
         }
+        _selectedWeapon.value = weapon
+        hotspotManager.updateLocalWeapon(weapon)
     }
 
     fun selectSecondaryWeapon(weapon: WeaponType) {
         audioEngine.playUiClick()
         updateSettings { cur ->
             val nextPrim = if (cur.primaryWeapon == weapon) cur.secondaryWeapon else cur.primaryWeapon
-            _selectedWeapon.value = nextPrim
             cur.copy(primaryWeapon = nextPrim, secondaryWeapon = weapon)
         }
+        _selectedWeapon.value = _settings.value.primaryWeapon
+        hotspotManager.updateLocalWeapon(_settings.value.primaryWeapon)
     }
 
     fun selectWeaponFinishTier(tier: WeaponFinishTier) {
@@ -142,8 +151,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun selectWeaponSkin(skin: WeaponSkin) {
         audioEngine.playUiClick()
         updateSettings { cur ->
-            if (skin.weapon == WeaponType.DL_Q33) cur.copy(sniperSkin = skin)
-            else cur.copy(shotgunSkin = skin)
+            when (skin.weapon) {
+                WeaponType.DL_Q33 -> cur.copy(sniperSkin = skin)
+                WeaponType.KRM_262 -> cur.copy(shotgunSkin = skin)
+                WeaponType.KARAMBIT -> cur.copy(karambitSkin = skin)
+                WeaponType.STAR_SABER -> cur.copy(saberSkin = skin)
+                else -> cur
+            }
         }
     }
 
@@ -235,12 +249,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSettings(transform: (GameSettings) -> GameSettings) {
+        hasLocalSettingsMutation = true
         val updated = transform(_settings.value)
         _settings.value = updated
+        _selectedWeapon.value = updated.primaryWeapon
         gameEngine.settings = updated
         audioEngine.updateVolumes(updated.masterVolume, updated.sfxVolume, updated.hitmarkerSound)
         viewModelScope.launch {
-            settingsRepo.saveSettings(updated)
+            settingsWriteMutex.withLock {
+                settingsRepo.saveSettings(_settings.value)
+            }
         }
     }
 
@@ -271,8 +289,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetHudLayout() {
-        viewModelScope.launch {
-            settingsRepo.resetHudLayout(_settings.value)
+        updateSettings { cur ->
+            cur.copy(hudLayout = com.example.model.defaultHudLayout())
         }
     }
 

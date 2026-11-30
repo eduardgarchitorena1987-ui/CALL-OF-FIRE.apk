@@ -491,6 +491,25 @@ fun GameScreenWrapper(
                     }
                 }
 
+                if (hudState.weaponSwapProgress > 0.04f) {
+                    Surface(
+                        modifier = Modifier.alpha((hudState.weaponSwapProgress * 1.6f).coerceIn(0f, 1f)),
+                        color = VoidObsidian.copy(alpha = 0.86f),
+                        border = BorderStroke(1.2.dp, activeSkin.uiAccent),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (hudState.weapon == WeaponType.STAR_SABER) "IGNITED • ${hudState.weapon.shortName.uppercase()}"
+                            else "SWITCHED • ${hudState.weapon.shortName.uppercase()}",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = activeSkin.uiAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
                 // Compact CODM-style HP Strip
                 Row(
                     modifier = Modifier
@@ -526,6 +545,8 @@ fun GameScreenWrapper(
                         code = hudState.primaryWeapon.shortName.uppercase(),
                         sub = primaryApp.skinName.uppercase(),
                         isActive = hudState.weapon == hudState.primaryWeapon,
+                        isMelee = hudState.primaryWeapon.isMelee,
+                        swapGlow = if (hudState.weapon == hudState.primaryWeapon) hudState.weaponSwapProgress else 0f,
                         ammoInMag = if (hudState.weapon == hudState.primaryWeapon) hudState.ammoInMag else null,
                         reserveAmmo = if (hudState.weapon == hudState.primaryWeapon) hudState.reserveAmmo else null,
                         accent = primaryApp.uiAccent,
@@ -541,6 +562,8 @@ fun GameScreenWrapper(
                         code = hudState.secondaryWeapon.shortName.uppercase(),
                         sub = secondaryApp.skinName.uppercase(),
                         isActive = hudState.weapon == hudState.secondaryWeapon,
+                        isMelee = hudState.secondaryWeapon.isMelee,
+                        swapGlow = if (hudState.weapon == hudState.secondaryWeapon) hudState.weaponSwapProgress else 0f,
                         ammoInMag = if (hudState.weapon == hudState.secondaryWeapon) hudState.ammoInMag else null,
                         reserveAmmo = if (hudState.weapon == hudState.secondaryWeapon) hudState.reserveAmmo else null,
                         accent = secondaryApp.uiAccent,
@@ -621,21 +644,32 @@ private fun WeaponSlotCard(
     code: String,
     sub: String,
     isActive: Boolean,
+    isMelee: Boolean,
+    swapGlow: Float,
     ammoInMag: Int?,
     reserveAmmo: Int?,
     accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val swapHighlight = swapGlow > 0.05f
     Surface(
         modifier = modifier
-            .width(106.dp)
+            .width(108.dp)
             .height(48.dp)
             .clickable { onClick() },
-        color = if (isActive) Color(0xBD151A24) else Color(0x880D1118),
+        color = when {
+            swapHighlight -> accent.copy(alpha = 0.28f)
+            isActive -> Color(0xBD151A24)
+            else -> Color(0x880D1118)
+        },
         border = BorderStroke(
-            width = if (isActive) 1.6.dp else 1.dp,
-            color = if (isActive) MythicGold else ArmorBorder.copy(alpha = 0.75f)
+            width = if (swapHighlight) 2.2.dp else if (isActive) 1.6.dp else 1.dp,
+            color = when {
+                swapHighlight -> accent
+                isActive -> MythicGold
+                else -> ArmorBorder.copy(alpha = 0.75f)
+            }
         ),
         shape = RoundedCornerShape(8.dp)
     ) {
@@ -665,11 +699,11 @@ private fun WeaponSlotCard(
             }
             if (isActive && ammoInMag != null && reserveAmmo != null) {
                 Text(
-                    text = "$ammoInMag/$reserveAmmo",
+                    text = if (isMelee) "∞" else "$ammoInMag/$reserveAmmo",
                     fontFamily = JetBrainsMonoFamily,
-                    fontSize = 11.sp,
+                    fontSize = if (isMelee) 15.sp else 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (ammoInMag <= 1) CrimsonFire else MythicGold
+                    color = if (isMelee) accent else if (ammoInMag <= 1) CrimsonFire else MythicGold
                 )
             }
         }
@@ -712,12 +746,16 @@ private fun CustomizableCombatHud(
             onMove = { x, y -> gameEngine.setJoystick(x, y) }
         )
 
+        val isMelee = hudState.weapon.isMelee
+        val fireLabel = if (isMelee) "SLASH" else "FIRE"
+        val fireAccent = if (isMelee) settings.resolveWeaponAppearance(hudState.weapon).uiAccent else CrimsonFire
+
         // Optional Left Fire Button (supports drag-aim while firing)
         if (settings.leftFireEnabled) {
             HoldActionButton(
-                label = "FIRE",
+                label = fireLabel,
                 icon = Icons.Default.LocalFireDepartment,
-                color = CrimsonFire,
+                color = fireAccent,
                 sizeDp = 64.dp,
                 alpha = 0.88f,
                 modifier = Modifier
@@ -729,14 +767,14 @@ private fun CustomizableCombatHud(
             )
         }
 
-        // 2. Primary FIRE Button (CODM smoked-glass + drag-aim while holding)
+        // 2. Primary FIRE / SLASH Button (CODM smoked-glass + drag-aim while holding)
         val fireCfg = cfg(HudButtonId.FIRE)
         val fireDp = (76f * fireCfg.scale).dp
         val firePx = with(density) { fireDp.toPx() }
         HoldActionButton(
-            label = "FIRE",
+            label = fireLabel,
             icon = Icons.Default.LocalFireDepartment,
-            color = CrimsonFire,
+            color = fireAccent,
             sizeDp = fireDp,
             alpha = fireCfg.alpha,
             modifier = Modifier
@@ -748,23 +786,23 @@ private fun CustomizableCombatHud(
             onDragDelta = { dx, dy -> gameEngine.addLookDelta(-dx * 0.21f, -dy * 0.16f) }
         )
 
-        // 3. ADS / SCOPE Button
+        // 3. ADS / SCOPE Button (dimmed/disabled when wielding Melee)
         val adsCfg = cfg(HudButtonId.ADS)
         val adsDp = (58f * adsCfg.scale).dp
         val adsPx = with(density) { adsDp.toPx() }
         TapActionButton(
             label = if (hudState.weapon.category == WeaponCategory.SNIPER) "SCOPE" else "ADS",
             icon = Icons.Default.GpsFixed,
-            color = if (hudState.isAds) MythicGold else Color(0xFFE6EDF6),
-            active = hudState.isAds,
+            color = if (hudState.isAds && !isMelee) MythicGold else Color(0xFFE6EDF6),
+            active = hudState.isAds && !isMelee,
             sizeDp = adsDp,
-            alpha = adsCfg.alpha,
+            alpha = if (isMelee) adsCfg.alpha * 0.25f else adsCfg.alpha,
             modifier = Modifier
                 .offset {
                     IntOffset((adsCfg.xFraction * widthPx - adsPx / 2f).roundToInt(), (adsCfg.yFraction * heightPx - adsPx / 2f).roundToInt())
                 }
                 .testTag("hud_ads_button"),
-            onTap = { gameEngine.toggleAds() }
+            onTap = { if (!isMelee) gameEngine.toggleAds() }
         )
 
         // 4. SLIDE Button
@@ -824,7 +862,7 @@ private fun CustomizableCombatHud(
             onTap = { gameEngine.requestCrouchToggle() }
         )
 
-        // 7. RELOAD Button
+        // 7. RELOAD Button (dimmed/disabled when wielding Melee)
         val reloadCfg = cfg(HudButtonId.RELOAD)
         val reloadDp = (50f * reloadCfg.scale).dp
         val reloadPx = with(density) { reloadDp.toPx() }
@@ -834,13 +872,13 @@ private fun CustomizableCombatHud(
             color = if (hudState.isReloading) MythicGold else Color(0xFFE6EDF6),
             active = hudState.isReloading,
             sizeDp = reloadDp,
-            alpha = reloadCfg.alpha,
+            alpha = if (isMelee) reloadCfg.alpha * 0.25f else reloadCfg.alpha,
             modifier = Modifier
                 .offset {
                     IntOffset((reloadCfg.xFraction * widthPx - reloadPx / 2f).roundToInt(), (reloadCfg.yFraction * heightPx - reloadPx / 2f).roundToInt())
                 }
                 .testTag("hud_reload_button"),
-            onTap = { gameEngine.requestReload() }
+            onTap = { if (!isMelee) gameEngine.requestReload() }
         )
 
         // 8. SWAP Weapon Button (Sniper <-> Shotgun)
@@ -1141,7 +1179,19 @@ private fun DynamicCrosshair(
             val cy = size.height / 2f
             val color = if (enemyUnder) CrimsonFire else Color.White.copy(alpha = 0.92f)
 
-            if (weapon.category == WeaponCategory.SHOTGUN) {
+            if (weapon.category == WeaponCategory.MELEE) {
+                // Crisp melee slash diamond reticle + center dot
+                val r = 10f
+                val diamond = Path().apply {
+                    moveTo(cx, cy - r)
+                    lineTo(cx + r, cy)
+                    lineTo(cx, cy + r)
+                    lineTo(cx - r, cy)
+                    close()
+                }
+                drawPath(diamond, color = color.copy(alpha = 0.85f), style = Stroke(width = 2.2f))
+                drawCircle(color, radius = 2.6f, center = Offset(cx, cy))
+            } else if (weapon.category == WeaponCategory.SHOTGUN) {
                 // CODM circular shotgun spread ring + cardinal ticks + center dot
                 val ringRadius = (18f + spread * 12f).coerceIn(18f, 44f)
                 drawCircle(
@@ -1331,31 +1381,20 @@ private fun TacticalOpticOverlay(
     Canvas(modifier = Modifier.fillMaxSize().alpha(alpha)) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val lensR = size.minDimension * if (isMarksman) 0.34f else 0.38f
+        val lensR = size.minDimension * if (isMarksman) 0.34f else 0.42f
 
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f)),
+                colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.42f)),
                 center = Offset(cx, cy),
-                radius = lensR * 1.48f
+                radius = lensR * 1.65f
             )
         )
-        drawCircle(
-            color = opticAccent.copy(alpha = 0.42f),
-            radius = lensR,
-            center = Offset(cx, cy),
-            style = Stroke(width = 2.4f)
-        )
-        drawCircle(
-            color = Color(0x99080B10),
-            radius = lensR + 4f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 6f)
-        )
-        // Precision holographic corner brackets
-        val b = lensR * 0.48f
-        drawLine(opticAccent.copy(alpha = 0.72f), Offset(cx - b, cy - 16f), Offset(cx - b, cy + 16f), strokeWidth = 2.0f)
-        drawLine(opticAccent.copy(alpha = 0.72f), Offset(cx + b, cy - 16f), Offset(cx + b, cy + 16f), strokeWidth = 2.0f)
+        // Subtle open peripheral tick brackets so the centered 3D sight remains crisp and unobstructed
+        val b = lensR * 0.56f
+        val tick = if (isMarksman) 14f else 10f
+        drawLine(opticAccent.copy(alpha = 0.55f), Offset(cx - b, cy - tick), Offset(cx - b, cy + tick), strokeWidth = 1.8f)
+        drawLine(opticAccent.copy(alpha = 0.55f), Offset(cx + b, cy - tick), Offset(cx + b, cy + tick), strokeWidth = 1.8f)
     }
 }
 
